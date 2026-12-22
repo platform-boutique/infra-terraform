@@ -36,6 +36,7 @@ The community EKS module cannot create the cluster, Cilium and the nodes in one 
 2. **`cilium`**: the Gateway API CRDs (experimental channel, vendored unchanged in `modules/cilium/charts/gateway-api-crds`, checked against a SHA-256 and installed with the Helm provider, the only one that can plan before the cluster exists), then Cilium. It has to come before the nodes: a managed node group only becomes active when its
    nodes are Ready, and a node is not Ready until a CNI runs. Argo CD cannot do this job, because it needs nodes.
 3. **`eks-nodes`**: the three Spot node groups (one per pool), CoreDNS and the EBS CSI driver (both need nodes).
+   Beside it, **`karpenter`** creates the AWS side of Karpenter (see [Karpenter](#karpenter-the-aws-side)).
 4. **`storage-class`**: the default `gp3` StorageClass, after the EBS CSI driver.
 5. **`argocd-bootstrap`**: Argo CD, the root Application, two namespaces and the External Secrets service account. Then Git takes over.
 
@@ -205,6 +206,27 @@ metadata service and falls back to the Kubernetes API for the node's zone and in
 
 Pod limit: the AWS AMI derives it from the instance's network interfaces (58 on `m5.xlarge`). It is not needed for Cilium's overlay;
 raise it with a kubelet setting if the cluster ever runs out of pod slots.
+
+## Karpenter, the AWS side
+
+Karpenter only adds capacity beyond the fixed node groups (prod up to 2 `xlarge`, platform up to 1 `2xlarge`, none for nonprod; INFRA-PLAN
+NP-6). Terraform (`modules/karpenter`, community module `eks//modules/karpenter`) creates what it needs in AWS; the controller, the
+NodePools and the EC2NodeClass are installed through Git (platform-demo-helm).
+
+| What | Name / value |
+|---|---|
+| Controller role (IRSA, trusts only the service account `karpenter_service_account`, `karpenter/karpenter`) | `<name>-karpenter-controller` |
+| Node role of the instances Karpenter launches, with an EKS access entry (`EC2_LINUX`); no CNI policy, Session Manager policy | `<name>-karpenter-node` |
+| Interruption queue (SQS, encrypted with an SQS-managed key) and EventBridge rules for Spot interruption, rebalance, health events and instance state changes | `<name>-karpenter` |
+| Discovery tag `karpenter.sh/discovery=<name>` | the three private subnets and the cluster's node security group |
+| Pool security groups (`modules/eks-nodes`), tag `platform.demo/pool=<pool>` | selected by that tag, so a prod node of Karpenter's gets the prod group |
+
+An EC2NodeClass therefore selects subnets by the discovery tag, security groups by the discovery tag (the cluster's node group) **and** by
+`platform.demo/pool=<pool>` (two terms: they are alternatives), and uses `spec.role` = the node role's name. The Terraform outputs
+`karpenter_controller_role_arn`, `karpenter_queue_name`, `karpenter_node_role_name`, `karpenter_node_role_arn`, `karpenter_discovery_tag`
+and `node_pool_security_group_ids` carry these values. The nodes' metadata hop limit stays 1 (INFRA-PLAN I-04): set it in the
+EC2NodeClass too. The instances Karpenter launches are not in the Terraform state: `scripts/destroy-prepare.sh` deletes the NodePools and
+waits for them to go, and `scripts/destroy-verify.sh` lists any that are left ([Operations](operations.md#destroy)).
 
 ## Access
 

@@ -114,6 +114,11 @@ variable "node_disk_size_gib" {
   type        = number
 }
 
+variable "karpenter_service_account" {
+  description = "namespace/name of the Karpenter controller's service account: the only account its IAM role trusts. The chart in Git (platform-demo-helm) must run the controller with exactly this one."
+  type        = string
+}
+
 variable "gateway_port" {
   description = "Port the Cilium Gateway listeners bind on every node; the ALB forwards to it. The Gateway's listener must use the same port."
   type        = number

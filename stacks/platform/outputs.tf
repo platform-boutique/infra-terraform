@@ -23,6 +23,42 @@ output "cluster_name" {
   value       = module.eks_cluster.name
 }
 
+output "node_pool_security_group_ids" {
+  description = "Security group of each node pool (prod, nonprod, platform), tagged platform.demo/pool=<pool>: what the databases and caches admit, and what Karpenter's EC2NodeClass selects by that tag."
+  value       = module.eks_nodes.pool_security_group_ids
+}
+
+# ---- Karpenter: what the chart in platform-demo-helm needs (settings, EC2NodeClass, service account annotation) --------------------
+output "karpenter_controller_role_arn" {
+  description = "IAM role of the Karpenter controller: annotation eks.amazonaws.com/role-arn on its service account."
+  value       = module.karpenter.controller_role_arn
+}
+
+output "karpenter_service_account" {
+  description = "namespace/name of the service account the controller role trusts."
+  value       = module.karpenter.service_account
+}
+
+output "karpenter_queue_name" {
+  description = "Interruption queue: chart setting settings.interruptionQueue."
+  value       = module.karpenter.queue_name
+}
+
+output "karpenter_node_role_name" {
+  description = "IAM role of the nodes Karpenter launches: EC2NodeClass spec.role."
+  value       = module.karpenter.node_role_name
+}
+
+output "karpenter_node_role_arn" {
+  description = "ARN of the Karpenter node role."
+  value       = module.karpenter.node_role_arn
+}
+
+output "karpenter_discovery_tag" {
+  description = "Tag on the private subnets and the node security group (EC2NodeClass subnetSelectorTerms and securityGroupSelectorTerms). The pool security groups are selected by platform.demo/pool=<pool> instead."
+  value       = module.karpenter.discovery_tag
+}
+
 output "kubeconfig_command" {
   description = "Writes the cluster into your kubeconfig."
   value       = "aws eks update-kubeconfig --name ${module.eks_cluster.name} --region ${var.region}"

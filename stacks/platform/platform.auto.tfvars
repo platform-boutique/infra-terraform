@@ -54,6 +54,9 @@ node_capacity_type = "SPOT"
 # 100 GiB is the size of the single group before the pools; INFRA-PLAN I-06 wants smaller disks but names no size (open question).
 node_disk_size_gib = 100
 
+# Karpenter's controller service account (the Helm chart in Git uses it; the IAM role trusts only this one).
+karpenter_service_account = "karpenter/karpenter"
+
 # The ALB forwards to this port on every node, where the Cilium Gateway listens (plain HTTP: TLS ends at the ALB).
 gateway_port = 8080
 

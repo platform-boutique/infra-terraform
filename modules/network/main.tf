@@ -35,6 +35,9 @@ module "vpc" {
   default_security_group_ingress = []
   default_security_group_egress  = []
 
+  # Karpenter finds the subnets of its nodes by this kind of tag (INFRA-PLAN 5.2): the private ones only.
+  private_subnet_tags = var.private_subnet_tags
+
   tags = var.tags
 }
 
