@@ -11,7 +11,7 @@ variable "name" {
 }
 
 variable "azs" {
-  description = "Availability zones (high availability: two, one NAT gateway and one subnet pair each)."
+  description = "Availability zones (three: one NAT gateway and one subnet pair each)."
   type        = list(string)
 }
 
@@ -90,24 +90,33 @@ variable "log_retention_days" {
   type        = number
 }
 
-variable "node_instance_types" {
-  description = "Instance types of the Spot worker nodes. All 4 vCPU / 16 GiB, in several families so Spot can pick whichever is cheapest and available."
-  type        = list(string)
+variable "node_pools" {
+  description = "The node pools, each one managed node group (INFRA-PLAN 5.2): instance types (all the same vCPU and memory, in several families so Spot can pick whichever is cheapest and available), number of nodes and the zones the group spreads over (names from azs). The keys are the pool names: prod, nonprod, platform."
+  type = map(object({
+    instance_types = list(string)
+    size           = number
+    azs            = list(string)
+  }))
+
+  validation {
+    condition     = alltrue([for pool, p in var.node_pools : alltrue([for az in p.azs : contains(var.azs, az)])])
+    error_message = "Every zone of a pool must be one of azs."
+  }
 }
 
 variable "node_capacity_type" {
-  description = "SPOT or ON_DEMAND."
+  description = "SPOT or ON_DEMAND, for every pool (INFRA-PLAN CL-2: every node is Spot)."
   type        = string
 }
 
-variable "node_count" {
-  description = "Number of worker nodes."
+variable "node_disk_size_gib" {
+  description = "Root volume of every node, in all pools."
   type        = number
 }
 
-variable "node_disk_size_gib" {
-  description = "Root volume of each node."
-  type        = number
+variable "karpenter_service_account" {
+  description = "namespace/name of the Karpenter controller's service account: the only account its IAM role trusts. The chart in Git (platform-demo-helm) must run the controller with exactly this one."
+  type        = string
 }
 
 variable "gateway_port" {

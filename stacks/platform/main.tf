@@ -47,6 +47,8 @@ module "network" {
   name = var.name
   cidr = var.vpc_cidr
   azs  = var.azs
+
+  private_subnet_tags = { "karpenter.sh/discovery" = var.name }
 }
 
 # 1. The control plane, with no add-ons and no nodes.
@@ -85,7 +87,7 @@ module "cilium" {
   depends_on = [module.eks_cluster]
 }
 
-# 3. The nodes, and the add-ons that need them (CoreDNS, EBS CSI).
+# 3. The nodes (one managed node group per pool), and the add-ons that need them (CoreDNS, EBS CSI).
 module "eks_nodes" {
   source = "../../modules/eks-nodes"
 
@@ -98,15 +100,30 @@ module "eks_nodes" {
   oidc_provider_arn                  = module.eks_cluster.oidc_provider_arn
   oidc_provider                      = module.eks_cluster.oidc_provider
 
-  subnet_ids     = module.network.private_subnet_ids
-  instance_types = var.node_instance_types
-  capacity_type  = var.node_capacity_type
-  desired_size   = var.node_count
-  min_size       = var.node_count
-  max_size       = var.node_count + 2
-  disk_size_gib  = var.node_disk_size_gib
+  vpc_id        = module.network.vpc_id
+  capacity_type = var.node_capacity_type
+  disk_size_gib = var.node_disk_size_gib
+  node_pools = {
+    for pool, p in var.node_pools : pool => {
+      instance_types = p.instance_types
+      size           = p.size
+      subnet_ids     = [for az in p.azs : module.network.private_subnet_ids[index(var.azs, az)]]
+    }
+  }
 
   depends_on = [module.cilium]
+}
+
+# 3b. The AWS side of Karpenter: controller role, node role and access entry, interruption queue, discovery tag on the node security
+#     group. The controller and its NodePools come from Git. Independent of the nodes, so it is created beside them.
+module "karpenter" {
+  source = "../../modules/karpenter"
+
+  cluster_name           = module.eks_cluster.name
+  oidc_provider_arn      = module.eks_cluster.oidc_provider_arn
+  oidc_provider          = module.eks_cluster.oidc_provider
+  service_account        = var.karpenter_service_account
+  node_security_group_id = module.eks_cluster.node_security_group_id
 }
 
 # The domain's hosted zone (created by AWS when the domain was registered) and its certificate (stacks/foundation): looked up, never

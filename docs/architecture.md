@@ -16,12 +16,15 @@ a zone or a version. Provider versions are pinned exactly in each stack's `versi
 
 ## Network
 
-| | Zone a | Zone b |
-|---|---|---|
-| Public subnet (ALB, NAT gateway) | 10.0.0.0/24 | 10.0.1.0/24 |
-| Private subnet (nodes) | 10.0.10.0/24 | 10.0.11.0/24 |
+| | Zone a | Zone b | Zone c |
+|---|---|---|---|
+| Public subnet (ALB, NAT gateway) | 10.0.0.0/24 | 10.0.1.0/24 | 10.0.2.0/24 |
+| Private subnet (nodes) | 10.0.10.0/24 | 10.0.11.0/24 | 10.0.12.0/24 |
 
-Each private subnet routes outbound traffic through the NAT gateway of its own zone, so the loss of a zone does not cut the other one off.
+Each private subnet routes outbound traffic through the NAT gateway of its own zone, so the loss of a zone does not cut the others off.
+There is one NAT gateway per zone on purpose (INFRA-PLAN I-06): one gateway would be about 0.09 USD per hour cheaper, but a zone outage would
+then cut every private subnet off. There is no switch for it.
+A gateway endpoint for S3 (free) is added to the private route tables, so traffic to S3 (ECR image layers, the observability buckets) does not pass the NAT gateways, which bill per GiB.
 The subnets are carved out of the VPC CIDR with `cidrsubnet`; the module only accepts a VPC CIDR between /8 and /16, so that every subnet is a /24.
 The default security group allows nothing.
 
@@ -32,7 +35,8 @@ The community EKS module cannot create the cluster, Cilium and the nodes in one 
 1. **`eks-cluster`**: the control plane with *no* add-ons. EKS does not install the AWS VPC CNI, kube-proxy or CoreDNS here.
 2. **`cilium`**: the Gateway API CRDs (experimental channel, vendored unchanged in `modules/cilium/charts/gateway-api-crds`, checked against a SHA-256 and installed with the Helm provider, the only one that can plan before the cluster exists), then Cilium. It has to come before the nodes: a managed node group only becomes active when its
    nodes are Ready, and a node is not Ready until a CNI runs. Argo CD cannot do this job, because it needs nodes.
-3. **`eks-nodes`**: the Spot node group, CoreDNS and the EBS CSI driver (both need nodes).
+3. **`eks-nodes`**: the three Spot node groups (one per pool), CoreDNS and the EBS CSI driver (both need nodes).
+   Beside it, **`karpenter`** creates the AWS side of Karpenter (see [Karpenter](#karpenter-the-aws-side)).
 4. **`storage-class`**: the default `gp3` StorageClass, after the EBS CSI driver.
 5. **`argocd-bootstrap`**: Argo CD, the root Application, two namespaces and the External Secrets service account. Then Git takes over.
 
@@ -157,19 +161,69 @@ None of this could be tested without building the cluster.
 
 ## Nodes
 
-Managed node group `workers`, Amazon Linux 2023, **Spot**, two nodes, 100 GiB gp3 encrypted root volume, one Auto Scaling group over
-both private subnets. Instance types (all 4 vCPU / 16 GiB): m6i, m6a, m5, m5a, m7i, m7a `.xlarge`; Spot takes whichever is cheapest
-and available. Session Manager (no SSH) gives a shell. A Spot interruption replaces the node; the ALB registration follows
-automatically, because the target group is attached to the Auto Scaling group.
+Three managed node groups, one per pool (INFRA-PLAN 5.2), Amazon Linux 2023, **Spot** (every node), a 50 GiB gp3 encrypted root volume each
+(INFRA-PLAN I-06: smaller than the old 100 GiB; persistent data lives on PVCs). Instance types of each pool are in several families (m6i, m6a, m5, m5a, m7i, m7a) of the
+same size, so Spot takes whichever is cheapest and available. Session Manager (no SSH) gives a shell. A Spot interruption replaces the node
+in the same group; Karpenter (installed through Git) only adds capacity beyond these fixed nodes.
+
+| Pool | Nodes | Size | Zones | Runs |
+|---|---|---|---|---|
+| `prod` | 3 | `xlarge` (4 vCPU, 16 GiB) | a, b, c | prod services, Kafka, waypoint and gateway |
+| `nonprod` | 2 | `xlarge` | a, b | dev and stage |
+| `platform` | 2 | `2xlarge` (8 vCPU, 32 GiB) | a, b | Argo CD, Backstage, Kyverno, istiod, Karpenter, CoreDNS, observability ... |
+
+A group spreads its nodes over its subnets but does not guarantee one node per zone (Spot shortages): check the layout after the first deploy.
+
+**Pool labels, taints and security groups.** Every node of a pool has
+
+- the label `platform.demo/pool=<pool>`, which workloads select on (the only pool key: the managed node group API may reject keys under
+  `kubernetes.io/`, so `node-restriction.kubernetes.io/pool` is not used),
+- the taint `platform.demo/pool=<pool>:NoSchedule`, because a label alone does not keep other pods away; Kyverno adds the
+  matching `nodeSelector` and toleration from the namespace and rejects other tolerations,
+- the startup taint `node.cilium.io/agent-not-ready=true:NoExecute`, which the Cilium agent removes when it is ready, so no pod starts
+  before the pod network works. (No startup taint exists for the Istio CNI node agent that this plan knows of: INFRA-PLAN I-13 accepts
+  restarts of pods that start too early.)
+- the cluster's node security group (nodes allow each other, the control plane and the ALB reach them) **and** a security group of its pool,
+  `<name>-pool-<pool>`, tagged `platform.demo/pool=<pool>`. The pool group has no rules; it is the identity the databases and caches admit
+  (prod RDS and Redis only prod nodes, and so on: INFRA-PLAN MT-9, wired in P3). Karpenter's nodes of a pool get the same group.
+
+CoreDNS and the EBS CSI controller are EKS add-ons configured to run on the `platform` pool (selector and toleration); the EBS CSI node
+plugin tolerates every taint and runs on every node.
 
 **Hardening.** The instance metadata service requires IMDSv2 with a hop limit of 1, so a pod cannot reach the node role's credentials
 (the node's own processes still can). Pods that need AWS use IAM roles for service accounts (the EBS CSI driver, the External Secrets
-role); Cilium and the Gateway run in the host network and are not affected. The EBS CSI driver may log that it cannot reach the
+role, later Karpenter and the Load Balancer Controller, which also get the region and the VPC id as settings); Cilium and the Gateway run in the host network and are not affected. The EBS CSI driver may log that it cannot reach the
 metadata service and falls back to the Kubernetes API for the node's zone and instance ID; it still works. The root volume is encrypted
 (gp3, the account's default EBS key).
 
+**Not verified before the first deploy** (INFRA-PLAN P2-17 checks them):
+
+1. That the Cilium startup taint, set through the node group, is removed by the agent and not put back by EKS.
+2. That the EBS CSI add-on accepts the `controller` and `node` settings above (its schema: `aws eks describe-addon-configuration`).
+
 Pod limit: the AWS AMI derives it from the instance's network interfaces (58 on `m5.xlarge`). It is not needed for Cilium's overlay;
 raise it with a kubelet setting if the cluster ever runs out of pod slots.
+
+## Karpenter, the AWS side
+
+Karpenter only adds capacity beyond the fixed node groups (prod up to 2 `xlarge`, platform up to 1 `2xlarge`, none for nonprod; INFRA-PLAN
+NP-6). Terraform (`modules/karpenter`, community module `eks//modules/karpenter`) creates what it needs in AWS; the controller, the
+NodePools and the EC2NodeClass are installed through Git (platform-demo-helm).
+
+| What | Name / value |
+|---|---|
+| Controller role (IRSA, trusts only the service account `karpenter_service_account`, `karpenter/karpenter`) | `<name>-karpenter-controller` |
+| Node role of the instances Karpenter launches, with an EKS access entry (`EC2_LINUX`); no CNI policy, Session Manager policy | `<name>-karpenter-node` |
+| Interruption queue (SQS, encrypted with an SQS-managed key) and EventBridge rules for Spot interruption, rebalance, health events and instance state changes | `<name>-karpenter` |
+| Discovery tag `karpenter.sh/discovery=<name>` | the three private subnets and the cluster's node security group |
+| Pool security groups (`modules/eks-nodes`), tag `platform.demo/pool=<pool>` | selected by that tag, so a prod node of Karpenter's gets the prod group |
+
+An EC2NodeClass therefore selects subnets by the discovery tag, security groups by the discovery tag (the cluster's node group) **and** by
+`platform.demo/pool=<pool>` (two terms: they are alternatives), and uses `spec.role` = the node role's name. The Terraform outputs
+`karpenter_controller_role_arn`, `karpenter_queue_name`, `karpenter_node_role_name`, `karpenter_node_role_arn`, `karpenter_discovery_tag`
+and `node_pool_security_group_ids` carry these values. The nodes' metadata hop limit stays 1 (INFRA-PLAN I-04): set it in the
+EC2NodeClass too. The instances Karpenter launches are not in the Terraform state: `scripts/destroy-prepare.sh` deletes the NodePools and
+waits for them to go, and `scripts/destroy-verify.sh` lists any that are left ([Operations](operations.md#destroy)).
 
 ## Access
 

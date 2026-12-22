@@ -35,5 +35,21 @@ module "vpc" {
   default_security_group_ingress = []
   default_security_group_egress  = []
 
+  # Karpenter finds the subnets of its nodes by this kind of tag (INFRA-PLAN 5.2): the private ones only.
+  private_subnet_tags = var.private_subnet_tags
+
   tags = var.tags
+}
+
+# Gateway endpoint for S3: free, and image layers (ECR), the observability buckets and the Terraform state bucket are in S3, so their
+# traffic stays off the NAT gateways (which bill per GiB). Added to the route tables of the private subnets.
+data "aws_region" "current" {}
+
+resource "aws_vpc_endpoint" "s3" {
+  vpc_id            = module.vpc.vpc_id
+  service_name      = "com.amazonaws.${data.aws_region.current.region}.s3"
+  vpc_endpoint_type = "Gateway"
+  route_table_ids   = module.vpc.private_route_table_ids
+
+  tags = merge(var.tags, { Name = "${var.name}-s3" })
 }

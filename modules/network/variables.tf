@@ -23,6 +23,12 @@ variable "azs" {
   }
 }
 
+variable "private_subnet_tags" {
+  description = "Tags added to the private subnets only (Karpenter's discovery tag karpenter.sh/discovery=<cluster name>)."
+  type        = map(string)
+  default     = {}
+}
+
 variable "tags" {
   description = "Tags added to every resource."
   type        = map(string)

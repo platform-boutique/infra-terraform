@@ -22,3 +22,8 @@ output "nat_public_ips" {
   description = "Public addresses of the NAT gateways: everything in the private subnets reaches the internet from these."
   value       = module.vpc.nat_public_ips
 }
+
+output "s3_endpoint_id" {
+  description = "Gateway endpoint for S3 in the private route tables."
+  value       = aws_vpc_endpoint.s3.id
+}

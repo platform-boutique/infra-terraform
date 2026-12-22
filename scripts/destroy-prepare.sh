@@ -4,6 +4,8 @@
 # would be left behind and block the VPC. Remove them first. Needs WORKING_DIRECTORY and AWS_REGION (the workflow sets both).
 #
 # What lives in the cluster, and who removes it:
+#   - the instances Karpenter launched (they are not in the Terraform state and keep billing): this script, FIRST, before anything
+#     else removes Karpenter itself,
 #   - everything Git deployed (Kyverno, External Secrets, the shop, Argo CD itself ...): this script, through Argo CD,
 #   - Cilium, the SPIRE server and its volume (Terraform's, but the volume is an EBS volume Terraform does not know): this script
 #     deletes the claim, the EBS CSI driver deletes the volume,
@@ -38,6 +40,91 @@ strip_finalizers() {
 }
 
 # Best effort from here: whatever cannot be removed is reported by destroy-verify.sh.
+
+# --- 0. Karpenter's nodes ---------------------------------------------------------------------------------------------------------
+# Instances that Karpenter launched are not Terraform resources. Once Argo CD prunes the Karpenter chart (step 1) nothing is left to
+# terminate them, and they would keep billing and block the VPC and the node role. So they go first, while Karpenter still runs:
+#  a. Stop Argo CD from putting things back: both controllers are scaled to zero and automated sync is switched off on every
+#     Application (the ApplicationSet controller stays down; the Application controller comes back at the end of this step because
+#     step 1 needs it to prune).
+#  b. Delete the NodePools: Karpenter drains and terminates its nodes. Then the NodeClaims and EC2NodeClasses (which removes the
+#     instance profile Karpenter made).
+#  c. Wait until no instance carries Karpenter's tag any more (the AWS answer is the truth, not the cluster's). After the time limit
+#     the instances are terminated directly (a pod disruption budget or a stuck drain must not keep them alive).
+#  d. Remove instance profiles still attached to Karpenter's node role: IAM refuses to delete a role that is in one.
+karpenter_wait_seconds="${KARPENTER_WAIT_SECONDS:-600}"
+node_role="${cluster}-karpenter-node"
+
+# Instance ids of everything Karpenter launched for this cluster that still exists (a terminated instance no longer bills).
+karpenter_instances() {
+  aws ec2 describe-instances --region "$AWS_REGION" \
+    --filters "Name=tag-key,Values=karpenter.sh/nodepool" "Name=tag:kubernetes.io/cluster/${cluster},Values=owned" \
+    "Name=instance-state-name,Values=pending,running,stopping,stopped,shutting-down" \
+    --query 'Reservations[].Instances[].InstanceId' --output text 2> /dev/null | tr '\t' ' '
+}
+
+step "Karpenter: delete the NodePools and wait for their instances"
+argocd_scaled=""
+if kc get ns argocd > /dev/null 2>&1; then
+  # Remember how many replicas the Application controller had, then stop both controllers.
+  app_controller_replicas="$(kc -n argocd get sts argocd-application-controller -o jsonpath='{.spec.replicas}' 2> /dev/null || true)"
+  kc -n argocd scale sts/argocd-application-controller --replicas=0 > /dev/null 2>&1 || true
+  kc -n argocd scale deploy/argocd-applicationset-controller --replicas=0 > /dev/null 2>&1 || true
+  kc -n argocd wait --for=delete pod -l app.kubernetes.io/name=argocd-application-controller --timeout=2m > /dev/null 2>&1 || true
+  kc -n argocd wait --for=delete pod -l app.kubernetes.io/name=argocd-applicationset-controller --timeout=2m > /dev/null 2>&1 || true
+  argocd_scaled="${app_controller_replicas:-1}"
+  # Without the controllers nothing reconciles, so removing automated sync is permanent for the rest of this run.
+  for app in $(kc -n argocd get applications.argoproj.io -o name 2> /dev/null); do
+    kc -n argocd patch "$app" --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}' > /dev/null 2>&1 || true
+  done
+fi
+
+if kc get crd nodepools.karpenter.sh > /dev/null 2>&1; then
+  kc delete nodepools.karpenter.sh --all --ignore-not-found --wait=false || true
+fi
+
+# Wait for the instances; the loop also gives Karpenter the time to drain.
+deadline=$((SECONDS + karpenter_wait_seconds))
+instances="$(karpenter_instances)"
+while [ -n "${instances// /}" ] && [ "$SECONDS" -lt "$deadline" ]; do
+  echo "Waiting for Karpenter's instances to terminate: $instances"
+  sleep 15
+  instances="$(karpenter_instances)"
+done
+
+if [ -n "${instances// /}" ]; then
+  echo "::warning::Karpenter's instances are still there after ${karpenter_wait_seconds}s ($instances): terminating them directly."
+  for claim in $(kc get nodeclaims.karpenter.sh -o name 2> /dev/null); do
+    kc patch "$claim" --type merge -p '{"metadata":{"finalizers":null}}' > /dev/null 2>&1 || true
+  done
+  # shellcheck disable=SC2086 # instance ids are separated by single spaces on purpose
+  aws ec2 terminate-instances --region "$AWS_REGION" --instance-ids $instances > /dev/null || true
+  # shellcheck disable=SC2086
+  aws ec2 wait instance-terminated --region "$AWS_REGION" --instance-ids $instances || true
+fi
+
+if kc get crd ec2nodeclasses.karpenter.k8s.aws > /dev/null 2>&1; then
+  kc delete nodeclaims.karpenter.sh --all --ignore-not-found --wait=false || true
+  kc delete ec2nodeclasses.karpenter.k8s.aws --all --ignore-not-found --wait=false || true
+  # Karpenter removes the instance profile when the EC2NodeClass goes; give it a moment, then strip what it could not.
+  kc wait --for=delete ec2nodeclasses.karpenter.k8s.aws --all --timeout=2m > /dev/null 2>&1 || true
+  for nc in $(kc get ec2nodeclasses.karpenter.k8s.aws -o name 2> /dev/null); do
+    kc patch "$nc" --type merge -p '{"metadata":{"finalizers":null}}' > /dev/null 2>&1 || true
+  done
+fi
+
+# Instance profiles that still hold the node role (the role is a Terraform resource; IAM refuses to delete it while it is in one).
+for profile in $(aws iam list-instance-profiles-for-role --role-name "$node_role" --query 'InstanceProfiles[].InstanceProfileName' --output text 2> /dev/null); do
+  echo "Removing instance profile $profile from $node_role."
+  aws iam remove-role-from-instance-profile --instance-profile-name "$profile" --role-name "$node_role" > /dev/null 2>&1 || true
+  aws iam delete-instance-profile --instance-profile-name "$profile" > /dev/null 2>&1 || true
+done
+
+# Step 1 needs the Application controller to prune what Git deployed; the ApplicationSet controller is not needed again.
+if [ -n "$argocd_scaled" ]; then
+  kc -n argocd scale sts/argocd-application-controller --replicas="$argocd_scaled" > /dev/null 2>&1 || true
+fi
+endstep
 
 # --- 1. Argo CD ---------------------------------------------------------------------------------------------------------------------
 # The Applications carry the resources-finalizer: deleting one makes Argo CD prune everything it deployed (PVCs, Services ...) first.

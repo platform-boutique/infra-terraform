@@ -23,9 +23,23 @@ variable "kubernetes_version" {
   type        = string
 }
 
-variable "subnet_ids" {
-  description = "Private subnets of the nodes, one per availability zone: the node group spreads across them."
-  type        = list(string)
+variable "vpc_id" {
+  description = "VPC of the cluster (the pools' security groups live in it)."
+  type        = string
+}
+
+variable "node_pools" {
+  description = "Node pools by name (the names are the values of the pool label and taint: prod, nonprod, platform). Per pool: instance types (all the same vCPU and memory, so Spot can pick the cheapest available one), number of nodes (the group's minimum and desired size; its maximum is two more, room for the surge node of a rolling update) and the private subnets it spreads over."
+  type = map(object({
+    instance_types = list(string)
+    size           = number
+    subnet_ids     = list(string)
+  }))
+
+  validation {
+    condition     = alltrue([for pool, p in var.node_pools : can(regex("^[a-z][a-z0-9]*$", pool)) && p.size >= 1 && length(p.subnet_ids) >= 1 && length(p.instance_types) >= 1])
+    error_message = "Pool names are lowercase letters and digits; every pool needs at least one node, one subnet and one instance type."
+  }
 }
 
 variable "node_security_group_id" {
@@ -43,13 +57,8 @@ variable "oidc_provider" {
   type        = string
 }
 
-variable "instance_types" {
-  description = "Instance types of the node group. All must have the same vCPU and memory so Spot can pick the cheapest available one."
-  type        = list(string)
-}
-
 variable "capacity_type" {
-  description = "SPOT or ON_DEMAND."
+  description = "SPOT or ON_DEMAND, for every pool."
   type        = string
 
   validation {
@@ -58,23 +67,8 @@ variable "capacity_type" {
   }
 }
 
-variable "desired_size" {
-  description = "Number of nodes."
-  type        = number
-}
-
-variable "min_size" {
-  description = "Smallest number of nodes."
-  type        = number
-}
-
-variable "max_size" {
-  description = "Largest number of nodes (room for the surge node of a rolling update)."
-  type        = number
-}
-
 variable "disk_size_gib" {
-  description = "Size of each node's root volume."
+  description = "Size of the root volume of every node, in all pools."
   type        = number
 }
 
