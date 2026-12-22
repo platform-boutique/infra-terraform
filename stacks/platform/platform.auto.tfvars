@@ -57,8 +57,12 @@ node_disk_size_gib = 50
 # Karpenter's controller service account (the Helm chart in Git uses it; the IAM role trusts only this one).
 karpenter_service_account = "karpenter/karpenter"
 
-# The ALB forwards to this port on every node, where the ingress gateway listens (plain HTTP: TLS ends at the ALB).
-gateway_port = 8080
+# The ALB forwards to the fixed node port of an Istio gateway (plain HTTP: TLS ends at the ALB). prod serves the prod shop, other
+# serves every other host. Target groups are named <name>-gw-<gateway>: the Helm repository finds them by that name.
+gateways = {
+  prod  = { node_port = 30080, hosts = ["shop"] }
+  other = { node_port = 30081, hosts = [] }
+}
 
 secrets_parameter_prefix = "/platform-demo"
 

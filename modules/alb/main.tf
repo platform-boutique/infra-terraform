@@ -1,13 +1,19 @@
 # The platform's front door, owned by Terraform.
 #
-#   internet --443 (80 redirects)--> ALB (public subnets, TLS ends here) --gateway_port--> every node (Cilium Envoy, hostNetwork) --> HTTPRoutes --> Services
+#   internet --443 (80 redirects)--> ALB (public subnets, TLS ends here) --host rule--> target group of a gateway --node port--> nodes
 #
-# Nothing in Kubernetes creates or changes anything here. The Gateway only has to listen on gateway_port (a fixed number), so no
-# controller creates load balancers, target groups or security group rules behind Terraform's back, and `terraform destroy`
-# removes everything. The ALB's target group is attached to the nodes' Auto Scaling group, so nodes that Spot replaces are registered
-# and deregistered automatically.
+# Nothing in Kubernetes creates or changes anything of the ALB: no controller makes load balancers, listeners, target groups or security
+# group rules behind Terraform's back, and `terraform destroy` removes everything. There is one target group per Istio gateway; the AWS
+# Load Balancer Controller (Helm repository) only registers the nodes of the gateway's pool in it (TargetGroupBinding, found by the
+# target group's name), so nodes that Spot or Karpenter replace are registered and deregistered.
 #
 # Targets are instances, not pods: with Cilium as an overlay the pod addresses are not routable in the VPC.
+
+locals {
+  # The gateway without host names takes every request that no host rule matches (exactly one: see var.gateways).
+  default_gateway = one([for name, g in var.gateways : name if length(g.host_names) == 0])
+  host_gateways   = sort([for name, g in var.gateways : name if length(g.host_names) > 0])
+}
 
 resource "aws_security_group" "alb" {
   name_prefix = "${var.name}-alb-"
@@ -55,22 +61,26 @@ resource "aws_vpc_security_group_ingress_rule" "https_internal" {
   ip_protocol       = "tcp"
 }
 
-# The ALB may only talk to the nodes, on the gateway port.
+# The ALB may only talk to the nodes, on the gateways' node ports.
 resource "aws_vpc_security_group_egress_rule" "to_nodes" {
+  for_each = var.gateways
+
   security_group_id            = aws_security_group.alb.id
-  description                  = "Gateway port on the nodes"
+  description                  = "Node port of the ${each.key} gateway"
   referenced_security_group_id = var.node_security_group_id
-  from_port                    = var.gateway_port
-  to_port                      = var.gateway_port
+  from_port                    = each.value.node_port
+  to_port                      = each.value.node_port
   ip_protocol                  = "tcp"
 }
 
 resource "aws_vpc_security_group_ingress_rule" "nodes_from_alb" {
+  for_each = var.gateways
+
   security_group_id            = var.node_security_group_id
-  description                  = "Gateway port from the ALB"
+  description                  = "Node port of the ${each.key} gateway, from the ALB"
   referenced_security_group_id = aws_security_group.alb.id
-  from_port                    = var.gateway_port
-  to_port                      = var.gateway_port
+  from_port                    = each.value.node_port
+  to_port                      = each.value.node_port
   ip_protocol                  = "tcp"
 }
 
@@ -94,11 +104,13 @@ resource "aws_lb" "this" {
 
 resource "aws_lb_target_group" "gateway" {
   #checkov:skip=CKV_AWS_378:HTTP between the ALB and the nodes inside the VPC: TLS ends at the ALB, and the ingress gateway listens on plain HTTP.
-  name        = "${var.name}-gw"
+  for_each = var.gateways
+
+  name        = "${var.name}-gw-${each.key}"
   vpc_id      = var.vpc_id
   target_type = "instance"
   protocol    = "HTTP"
-  port        = var.gateway_port
+  port        = each.value.node_port
 
   deregistration_delay = 30
 
@@ -146,16 +158,28 @@ resource "aws_lb_listener" "https" {
 
   default_action {
     type             = "forward"
-    target_group_arn = aws_lb_target_group.gateway.arn
+    target_group_arn = aws_lb_target_group.gateway[local.default_gateway].arn
   }
 
   tags = var.tags
 }
 
-resource "aws_autoscaling_attachment" "gateway" {
-  #checkov:skip=CKV2_AWS_15:The Auto Scaling group belongs to the EKS managed node group, which sets its own health checks; it cannot be changed from here.
-  for_each = var.autoscaling_group_names
+resource "aws_lb_listener_rule" "host" {
+  count = length(local.host_gateways)
 
-  autoscaling_group_name = each.value
-  lb_target_group_arn    = aws_lb_target_group.gateway.arn
+  listener_arn = aws_lb_listener.https.arn
+  priority     = 10 + count.index
+
+  condition {
+    host_header {
+      values = var.gateways[local.host_gateways[count.index]].host_names
+    }
+  }
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.gateway[local.host_gateways[count.index]].arn
+  }
+
+  tags = var.tags
 }

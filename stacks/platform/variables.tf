@@ -119,9 +119,12 @@ variable "karpenter_service_account" {
   type        = string
 }
 
-variable "gateway_port" {
-  description = "Port the ALB forwards to on every node, where the ingress gateway listens. The gateway must use the same port."
-  type        = number
+variable "gateways" {
+  description = "The Istio gateways behind the ALB, by name. node_port: the fixed NodePort of the gateway's Service. hosts: the host names (below domain_name) routed to it; the one gateway with none gets everything else. Keep names, ports and hosts equal to platform-gateway in the Helm repository."
+  type = map(object({
+    node_port = number
+    hosts     = list(string)
+  }))
 }
 
 variable "secrets_parameter_prefix" {

@@ -28,7 +28,7 @@ Terraform is done after about 20 minutes, but the cluster is not: Git still has 
 | 0 | `argocd` namespace with Argo CD running, Application `platform-root` appears; Cilium agents run on every node, the operator on the platform nodes |
 | 1-3 | `platform-root` syncs the projects, the ApplicationSets and the Application `argocd` (Argo CD re-applies its own full configuration; a short restart of its pods is normal) |
 | 3-10 | Kyverno, the External Secrets Operator, Istio, the gateways and the routes arrive |
-| until then | `https://argocd.platform-demo.click` answers `503` from the ALB (no gateway yet, all targets unhealthy), and the Dex sign-in does not work until the OAuth App secrets in Parameter Store have been turned into Secrets by the operator |
+| until then | `https://argocd.platform-demo.click` answers `503` from the ALB (no gateway yet, no targets registered), and the Dex sign-in does not work until the OAuth App secrets in Parameter Store have been turned into Secrets by the operator |
 
 Watch it with `kubectl -n argocd get applications` (or `argocd app list --core`). To check Cilium: `kubectl -n kube-system exec ds/cilium -- cilium-dbg status`.
 

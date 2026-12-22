@@ -7,7 +7,7 @@ A highly available platform foundation in `us-east-1`, zones `a`, `b` and `c`:
 - **Cluster:** EKS 1.36 with Cilium as an overlay network (no AWS VPC CNI, no kube-proxy), three Spot node pools (prod 3 nodes, nonprod 2, platform 2),
   CoreDNS and the EBS CSI driver.
 - **Database:** a Multi-AZ RDS for PostgreSQL instance for Backstage in the private subnets, reachable only from the nodes; its password is kept (and rotated) by RDS in Secrets Manager.
-- **Front door:** an ALB, owned by Terraform, serving HTTPS for `platform-demo.click` (free ACM certificate, DNS records for each UI) and forwarding to the Gateway's port on the nodes.
+- **Front door:** an ALB, owned by Terraform, serving HTTPS for `platform-demo.click` (free ACM certificate, DNS records for each UI) and forwarding to the node ports of the two Istio gateways (prod shop, everything else).
 
 Everything in AWS is a Terraform resource, so `terraform destroy` leaves nothing behind that you would have to delete in the console.
 The pages: [Architecture](architecture.md), [The ALB and the Gateway](alb-and-gateway.md), [Secrets and the database](secrets.md), [The pipeline](pipeline.md), [Operations](operations.md).

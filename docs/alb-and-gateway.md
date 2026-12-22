@@ -4,35 +4,46 @@ The requirement: every AWS resource must be managed by Terraform, so nobody has 
 `Gateway` on EKS normally makes a *controller* create a load balancer. Here it does not, by design:
 
 ```text
-Terraform:   ALB :443 (TLS ends here, ACM certificate; :80 redirects)  ->  target group (instances, :8080)  ->  Auto Scaling group of the nodes     (security group rules included)
-Kubernetes:  an Istio gateway listens on :8080 on every node (Service type NodePort)  ->  Gateway / HTTPRoute  ->  Services
+Terraform:   ALB :443 (TLS ends here, ACM certificate; :80 redirects)
+               |- host shop.platform-demo.click  ->  target group platform-demo-gw-prod   (instances, :30080)
+               |- every other request            ->  target group platform-demo-gw-other  (instances, :30081)
+Kubernetes:  two Istio gateways (Service type NodePort: prod 30080, other 30081)  ->  Gateway / HTTPRoute  ->  Services
+             AWS Load Balancer Controller: TargetGroupBinding registers the nodes of the gateway's pool in its target group
 ```
 
-- Cilium's own Gateway API support is off. The Istio gateways are reached on a fixed node port and their Services are never of type
-  `LoadBalancer`. No cloud controller has anything to provision. (The target groups per gateway, host rules and the Load Balancer
-  Controller are a later change, P2-07 and P2-12 in the plan; this page describes the ALB module as it is today.)
-- The ALB, its listener, its target group, the security groups and the attachment to the nodes' Auto Scaling group are all in
-  `modules/alb`. Replaced Spot nodes are registered and deregistered by the Auto Scaling group.
+- Cilium's own Gateway API support is off. The Istio gateways are reached on fixed node ports and their Services are never of type
+  `LoadBalancer`.
+- The ALB, its listeners and host rule, both target groups and every security group rule are in `modules/alb`. The Load Balancer
+  Controller (Helm repository) only registers and deregisters nodes: it finds a target group by its name and creates nothing.
 - Targets are **instances**, not pods: with Cilium as an overlay, pod addresses are not routable in the VPC.
 
-## What the Gateway has to do
+## What the Helm repository must match
 
-Listen on the port Terraform forwards to: `gateway_port`, 8080 by default (each gateway needs its own port). In the Helm repository's `platform-gateway` chart that is `listeners.http: 8080`.
+Names, node ports and hosts are `gateways` in `stacks/platform/platform.auto.tfvars`; `platform-gateway` must use the same.
 
-The target group's health check accepts any answer below 500 (the gateway answers 404 where no route matches). Until a Gateway exists nothing
-listens on 8080, the targets are unhealthy and the ALB answers `503`.
+| Gateway | Target group | Node port | Hosts | Targets |
+|---|---|---|---|---|
+| `prod` | `platform-demo-gw-prod` | 30080 | `shop.platform-demo.click` | nodes of the `prod` pool |
+| `other` | `platform-demo-gw-other` | 30081 | every other host | nodes of the `platform` pool |
+
+The Load Balancer Controller runs as `kube-system/aws-load-balancer-controller` with the role of the output
+`load_balancer_controller_role_arn` (`platform-demo-load-balancer-controller`): describe calls, and registering targets in these two target
+groups. It runs on the node network and cannot reach the instance metadata service, so it gets the region and finds the VPC by its tag
+`Name=platform-demo`. The control plane reaches its webhooks on TCP 9444, and istiod's on TCP 15017 (node security group rules,
+`modules/eks-cluster`).
+
+The health check of each target group asks `/` on the node port and accepts any answer below 500 (a gateway answers 404 where no route
+matches). Until the gateways exist and the controller has registered nodes, the ALB answers `503`.
 
 ## Domain and TLS
 
 - The ALB serves **HTTPS** on 443 with the ACM certificate for `platform-demo.click`, `*.platform-demo.click` and `*.shop.platform-demo.click` (`stacks/foundation`; a wildcard covers one label, so the second name does not cover `dev.shop.`); port 80 only
   redirects to HTTPS. Both ports admit only `alb_allowed_cidrs`. TLS ends at the ALB; from there to the nodes it is plain HTTP inside the VPC,
-  so the Istio gateway needs only an **HTTP** listener on `gateway_port` (no certificate Secret in the cluster).
+  so the Istio gateways need only an **HTTP** listener (no certificate Secret in the cluster).
 - Every UI and every shop has a host name (`argocd.`, `backstage.`, `grafana.`, `dex.`, `shop.` for prod, `dev.shop.`, `stage.shop.platform-demo.click`):
   an alias record in the domain's hosted zone pointing at the ALB (`modules/dns`). The platform's routes are host-based, so they match.
 - The hosted zone and the certificate are looked up, never created by the platform stack, so `terraform destroy` of the platform leaves
   the domain, the zone ($0.50 a month) and the certificate (free) alone.
-- The `platform-gateway` chart still always renders an HTTPS listener with a certificate Secret; for this environment that listener
-  has to be optional (TLS is the ALB's job).
 
 ## Guarding against load balancers made behind Terraform's back
 

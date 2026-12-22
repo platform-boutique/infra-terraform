@@ -13,9 +13,9 @@ output "arn" {
   value       = aws_lb.this.arn
 }
 
-output "target_group_arn" {
-  description = "ARN of the target group (the nodes, on the gateway port)."
-  value       = aws_lb_target_group.gateway.arn
+output "target_group_arns" {
+  description = "ARN of the target group of each gateway: what the Load Balancer Controller may register nodes in."
+  value       = { for name, tg in aws_lb_target_group.gateway : name => tg.arn }
 }
 
 output "security_group_id" {

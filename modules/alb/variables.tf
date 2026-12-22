@@ -1,10 +1,10 @@
 variable "name" {
-  description = "Name of the load balancer (at most 28 characters: the target group appends \"-gw\")."
+  description = "Name of the load balancer (at most 23 characters: a target group appends \"-gw-<gateway>\")."
   type        = string
 
   validation {
-    condition     = length(var.name) <= 28
-    error_message = "name must be at most 28 characters."
+    condition     = length(var.name) <= 23
+    error_message = "name must be at most 23 characters."
   }
 }
 
@@ -45,24 +45,27 @@ variable "internal_cidrs" {
   default     = []
 }
 
-variable "gateway_port" {
-  description = "Port the ingress gateway listens on on every node. The load balancer sends traffic here."
-  type        = number
+variable "gateways" {
+  description = "The ingress gateways by name. node_port: the fixed NodePort of the gateway's Service, where the load balancer sends traffic and checks health. host_names: the hosts routed to this gateway; exactly one gateway has none and gets all other requests."
+  type = map(object({
+    node_port  = number
+    host_names = list(string)
+  }))
 
   validation {
-    condition     = var.gateway_port > 1023 && var.gateway_port < 65536
-    error_message = "gateway_port must be between 1024 and 65535."
+    condition     = length([for g in var.gateways : g if length(g.host_names) == 0]) == 1
+    error_message = "Exactly one gateway must have no host_names: it is the default."
+  }
+
+  validation {
+    condition     = alltrue([for name, g in var.gateways : g.node_port >= 30000 && g.node_port <= 32767 && length(name) <= 5])
+    error_message = "node_port must be in the NodePort range 30000-32767, and a gateway name at most 5 characters (target group names are limited to 32)."
   }
 }
 
 variable "node_security_group_id" {
-  description = "Security group of the nodes: it gets a rule that lets the load balancer reach gateway_port."
+  description = "Security group of the nodes: it gets rules that let the load balancer reach the node ports."
   type        = string
-}
-
-variable "autoscaling_group_names" {
-  description = "Auto Scaling groups whose instances are the load balancer's targets, by a static key."
-  type        = map(string)
 }
 
 variable "deletion_protection" {

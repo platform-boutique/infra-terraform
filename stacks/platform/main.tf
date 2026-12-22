@@ -139,15 +139,59 @@ data "aws_acm_certificate" "this" {
 module "alb" {
   source = "../../modules/alb"
 
-  name                    = var.name
-  certificate_arn         = data.aws_acm_certificate.this.arn
-  vpc_id                  = module.network.vpc_id
-  subnet_ids              = module.network.public_subnet_ids
-  allowed_cidrs           = var.alb_allowed_cidrs
-  internal_cidrs          = [for ip in module.network.nat_public_ips : "${ip}/32"] # pods reach https://dex.<domain> via NAT -> ALB
-  gateway_port            = var.gateway_port
-  node_security_group_id  = module.eks_cluster.node_security_group_id
-  autoscaling_group_names = module.eks_nodes.autoscaling_group_names
+  name                   = var.name
+  certificate_arn        = data.aws_acm_certificate.this.arn
+  vpc_id                 = module.network.vpc_id
+  subnet_ids             = module.network.public_subnet_ids
+  allowed_cidrs          = var.alb_allowed_cidrs
+  internal_cidrs         = [for ip in module.network.nat_public_ips : "${ip}/32"] # pods reach https://dex.<domain> via NAT -> ALB
+  node_security_group_id = module.eks_cluster.node_security_group_id
+  gateways = {
+    for name, g in var.gateways : name => {
+      node_port  = g.node_port
+      host_names = [for h in g.hosts : "${h}.${var.domain_name}"]
+    }
+  }
+}
+
+# The AWS Load Balancer Controller (installed by the Helm repository) only registers nodes in the gateways' target groups
+# (TargetGroupBinding). It manages no load balancers and no security group rules, so its role can do nothing but that. The describe
+# calls have no resource-level permissions.
+data "aws_iam_policy_document" "load_balancer_controller" {
+  #checkov:skip=CKV_AWS_356:The Describe actions do not support resource-level permissions; the write actions name the two target groups.
+  statement {
+    sid = "Describe"
+    actions = [
+      "ec2:DescribeInstances",
+      "ec2:DescribeSecurityGroups",
+      "ec2:DescribeVpcs",
+      "elasticloadbalancing:DescribeTargetGroups",
+      "elasticloadbalancing:DescribeTargetHealth",
+    ]
+    resources = ["*"]
+  }
+
+  statement {
+    sid = "RegisterTargets"
+    actions = [
+      "elasticloadbalancing:RegisterTargets",
+      "elasticloadbalancing:DeregisterTargets",
+    ]
+    resources = values(module.alb.target_group_arns)
+  }
+}
+
+module "load_balancer_controller_role" {
+  source = "../../modules/irsa-role"
+
+  name              = "${var.name}-load-balancer-controller"
+  description       = "AWS Load Balancer Controller: registers nodes in the gateways' target groups"
+  oidc_provider_arn = module.eks_cluster.oidc_provider_arn
+  oidc_provider     = module.eks_cluster.oidc_provider
+  service_accounts  = ["kube-system/aws-load-balancer-controller"]
+  policy_name       = "register-targets"
+  policy_json       = data.aws_iam_policy_document.load_balancer_controller.json
+  tags              = local.tags
 }
 
 # 5. The host names of the platform's UIs, all pointing at the ALB.
