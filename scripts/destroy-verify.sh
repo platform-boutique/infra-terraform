@@ -26,6 +26,16 @@ left=0
     echo '- no EBS volumes from the EBS CSI driver'
   fi
 
+  # Instances Karpenter launched (not Terraform resources; scripts/destroy-prepare.sh terminates them first). A terminated instance may
+  # still show for an hour, so only the states that bill or may still run are listed.
+  karpenter="$(aws ec2 describe-instances --filters 'Name=tag-key,Values=karpenter.sh/nodepool' 'Name=instance-state-name,Values=pending,running,stopping,stopped,shutting-down' --query 'Reservations[].Instances[].[InstanceId,State.Name,InstanceType]' --output text 2>/dev/null)"
+  if [ -n "$karpenter" ]; then
+    left=1
+    echo 'EC2 instances launched by Karpenter (instance, state, type); they bill until terminated (aws ec2 terminate-instances --instance-ids ...):'; echo '```'; echo "$karpenter"; echo '```'
+  else
+    echo '- no EC2 instances launched by Karpenter'
+  fi
+
   for kind in elb elbv2; do
     names="$(aws "$kind" describe-load-balancers --query 'LoadBalancerDescriptions[].LoadBalancerName || LoadBalancers[].LoadBalancerName' --output text 2>/dev/null)"
     [ "$names" = "None" ] && names=""
