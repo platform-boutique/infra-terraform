@@ -15,8 +15,8 @@ resource "helm_release" "gateway_api_crds" {
 
   lifecycle {
     precondition {
-      condition     = filesha256("${path.module}/charts/gateway-api-crds/templates/standard-install.yaml") == var.gateway_crds_sha256
-      error_message = "charts/gateway-api-crds/templates/standard-install.yaml does not match gateway_crds_sha256 (Gateway API ${var.gateway_api_version}). Refusing to install it; use scripts/update-gateway-api-crds.sh."
+      condition     = filesha256("${path.module}/charts/gateway-api-crds/templates/experimental-install.yaml") == var.gateway_crds_sha256
+      error_message = "charts/gateway-api-crds/templates/experimental-install.yaml does not match gateway_crds_sha256 (Gateway API ${var.gateway_api_version}). Refusing to install it; use scripts/update-gateway-api-crds.sh."
     }
   }
 }

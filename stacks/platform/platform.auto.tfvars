@@ -13,8 +13,8 @@ pod_cidr     = "10.244.0.0/16"
 # Versions that must fit together: Cilium 1.20 documents Kubernetes 1.33 to 1.36 (EKS also offers 1.37).
 kubernetes_version  = "1.36"
 cilium_version      = "1.20.3"
-gateway_api_version = "v1.6.3"
-gateway_crds_sha256 = "356c2b8e286a964dc20995435659ad1095386329974793af10bbfe3eff977fe5"
+gateway_api_version = "v1.7.0"
+gateway_crds_sha256 = "e6d2d3407717f54b579b22ad4d164b6863895b3524f21250b0da0c1ff9a05d53"
 
 # Addresses
 domain_name = "platform-demo.click"

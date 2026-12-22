@@ -41,12 +41,12 @@ variable "cilium_version" {
 }
 
 variable "gateway_api_version" {
-  description = "Version of the Gateway API CRDs (standard channel)."
+  description = "Version of the Gateway API CRDs (experimental channel, a superset of the standard one)."
   type        = string
 }
 
 variable "gateway_crds_sha256" {
-  description = "SHA-256 of standard-install.yaml of that Gateway API release: the download is refused if it differs."
+  description = "SHA-256 of experimental-install.yaml of that Gateway API release: the download is refused if it differs."
   type        = string
 }
 

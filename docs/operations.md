@@ -76,7 +76,11 @@ Your user gets cluster-admin if it is listed in `admin_user_names` in `platform.
 - **Your IP changed:** update the repository variable `ALB_ALLOWED_CIDRS` (and your `local.auto.tfvars`), then plan and apply.
 - **More nodes / other instance types / Kubernetes version:** edit `stacks/platform/platform.auto.tfvars`, open a pull request. Keep the
   instance types at 4 vCPU / 16 GiB; upgrade Kubernetes one minor version at a time, and only to a version Cilium documents.
-- **Gateway API version:** `scripts/update-gateway-api-crds.sh vX.Y.Z`, then put the printed version and checksum in the tfvars.
+- **Gateway API version:** `scripts/update-gateway-api-crds.sh vX.Y.Z`, then put the printed version and checksum in the tfvars. The
+  CRDs are the **experimental** channel (a superset of the standard one; Istio's `HTTPRoute` retries need it). Pin the version Istio
+  was built and documented against: Istio 1.32 uses Gateway API v1.7.0 (`go.mod` of the `release-1.32` branch and the Gateway API
+  task on istio.io, read 2026-12-22). A cluster that already has the standard channel installed cannot be switched in place: the
+  bundle's `safe-upgrades` admission policy refuses experimental CRDs on top of standard ones. Here the cluster is rebuilt each session.
 - **Argo CD itself, or anything Git deploys:** change the Helm repository, not Terraform. The Argo CD release of Terraform is bootstrap-only
   (`ignore_changes` on its values and version), so `argocd_chart_version` is only read on a new cluster; keep it equal to the version in
   `gitops/layers/platform/application-argocd.yaml`. Where the root Application points (`gitops_repo_url`, `gitops_revision`, `gitops_path`) is Terraform's.

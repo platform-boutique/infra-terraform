@@ -30,7 +30,7 @@ The default security group allows nothing.
 The community EKS module cannot create the cluster, Cilium and the nodes in one go:
 
 1. **`eks-cluster`**: the control plane with *no* add-ons. EKS does not install the AWS VPC CNI, kube-proxy or CoreDNS here.
-2. **`cilium`**: the Gateway API CRDs (vendored unchanged in `modules/cilium/charts/gateway-api-crds`, checked against a SHA-256 and installed with the Helm provider, the only one that can plan before the cluster exists), then Cilium. It has to come before the nodes: a managed node group only becomes active when its
+2. **`cilium`**: the Gateway API CRDs (experimental channel, vendored unchanged in `modules/cilium/charts/gateway-api-crds`, checked against a SHA-256 and installed with the Helm provider, the only one that can plan before the cluster exists), then Cilium. It has to come before the nodes: a managed node group only becomes active when its
    nodes are Ready, and a node is not Ready until a CNI runs. Argo CD cannot do this job, because it needs nodes.
 3. **`eks-nodes`**: the Spot node group, CoreDNS and the EBS CSI driver (both need nodes).
 4. **`storage-class`**: the default `gp3` StorageClass, after the EBS CSI driver.
