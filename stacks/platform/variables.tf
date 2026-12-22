@@ -120,7 +120,7 @@ variable "karpenter_service_account" {
 }
 
 variable "gateway_port" {
-  description = "Port the Cilium Gateway listeners bind on every node; the ALB forwards to it. The Gateway's listener must use the same port."
+  description = "Port the ALB forwards to on every node, where the ingress gateway listens. The gateway must use the same port."
   type        = number
 }
 
@@ -177,30 +177,10 @@ variable "database_skip_final_snapshot" {
   type        = bool
 }
 
-# ---- BEGIN section: Cilium security, storage class, Argo CD bootstrap --------------------------
-
-variable "cilium_mutual_authentication_enabled" {
-  description = "Install SPIRE with Cilium and enable mutual authentication (SPIFFE). Beta, deprecated in Cilium 1.20. After the first build GitOps restarts Cilium once the SPIRE server is Ready."
-  type        = bool
-}
-
-variable "spire_data_size" {
-  description = "Size of the SPIRE server's gp3 volume."
-  type        = string
-}
-
-variable "cilium_encryption_enabled" {
-  description = "Transparent WireGuard encryption between the nodes (UDP 51871, a kernel with WireGuard). Switch off if the Cilium agents cannot create the cilium_wg0 device."
-  type        = bool
-}
-
-variable "cilium_node_encryption_enabled" {
-  description = "Also encrypt node-to-node traffic, which covers the Gateway's host-network Envoy (beta in Cilium). Only effective with cilium_encryption_enabled."
-  type        = bool
-}
+# ---- BEGIN section: storage class, Argo CD bootstrap --------------------------
 
 variable "storage_class_name" {
-  description = "Name of the default StorageClass Terraform creates (gp3 on the EBS CSI driver). The SPIRE server's claim names it explicitly; charts that set no class get it as the default."
+  description = "Name of the default StorageClass Terraform creates (gp3 on the EBS CSI driver). Charts that set no class get it as the default."
   type        = string
 }
 

@@ -12,7 +12,7 @@ pod_cidr     = "10.244.0.0/16"
 
 # Versions that must fit together: Cilium 1.20 documents Kubernetes 1.33 to 1.36 (EKS also offers 1.37).
 kubernetes_version  = "1.36"
-cilium_version      = "1.20.3"
+cilium_version      = "1.20.5"
 gateway_api_version = "v1.7.0"
 gateway_crds_sha256 = "e6d2d3407717f54b579b22ad4d164b6863895b3524f21250b0da0c1ff9a05d53"
 
@@ -57,7 +57,7 @@ node_disk_size_gib = 50
 # Karpenter's controller service account (the Helm chart in Git uses it; the IAM role trusts only this one).
 karpenter_service_account = "karpenter/karpenter"
 
-# The ALB forwards to this port on every node, where the Cilium Gateway listens (plain HTTP: TLS ends at the ALB).
+# The ALB forwards to this port on every node, where the ingress gateway listens (plain HTTP: TLS ends at the ALB).
 gateway_port = 8080
 
 secrets_parameter_prefix = "/platform-demo"
@@ -76,15 +76,7 @@ database_backup_retention_days     = 7
 database_deletion_protection       = false
 database_skip_final_snapshot       = true
 
-# ---- BEGIN section: Cilium security, storage class, Argo CD bootstrap ------------------------------
-
-# Cilium: SPIFFE/SPIRE mutual authentication (beta; GitOps restarts Cilium once the SPIRE server is Ready) and WireGuard encryption.
-# If the first Deploy leaves the nodes NotReady, set cilium_encryption_enabled = false first (kernel without WireGuard), then
-# cilium_mutual_authentication_enabled = false, and see docs/architecture.md.
-cilium_mutual_authentication_enabled = true
-spire_data_size                      = "1Gi"
-cilium_encryption_enabled            = true
-cilium_node_encryption_enabled       = true
+# ---- BEGIN section: storage class, Argo CD bootstrap ------------------------------
 
 # The default StorageClass (encrypted gp3). EKS's own gp2 stops being the default.
 storage_class_name = "gp3"

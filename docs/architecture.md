@@ -33,7 +33,7 @@ The default security group allows nothing.
 The community EKS module cannot create the cluster, Cilium and the nodes in one go:
 
 1. **`eks-cluster`**: the control plane with *no* add-ons. EKS does not install the AWS VPC CNI, kube-proxy or CoreDNS here.
-2. **`cilium`**: the Gateway API CRDs (experimental channel, vendored unchanged in `modules/cilium/charts/gateway-api-crds`, checked against a SHA-256 and installed with the Helm provider, the only one that can plan before the cluster exists), then Cilium. It has to come before the nodes: a managed node group only becomes active when its
+2. **`cilium`**: the Gateway API CRDs for Istio (experimental channel, vendored unchanged in `modules/cilium/charts/gateway-api-crds`, checked against a SHA-256 and installed with the Helm provider, the only one that can plan before the cluster exists), then Cilium. It has to come before the nodes: a managed node group only becomes active when its
    nodes are Ready, and a node is not Ready until a CNI runs. Argo CD cannot do this job, because it needs nodes.
 3. **`eks-nodes`**: the three Spot node groups (one per pool), CoreDNS and the EBS CSI driver (both need nodes).
    Beside it, **`karpenter`** creates the AWS side of Karpenter (see [Karpenter](#karpenter-the-aws-side)).
@@ -46,9 +46,9 @@ The community EKS module cannot create the cluster, Cilium and the nodes in one 
 Terraform (stacks/platform)                                                      Git (platform-demo-helm, gitops/)
 ---------------------------                                                      ---------------------------------
 network -> eks-cluster (control plane, access entries)
-        -> cilium (Gateway API CRDs, Cilium, SPIRE, WireGuard)      SPIRE server Pending: no node, no volume yet
-        -> eks-nodes (Spot nodes Ready, CoreDNS, EBS CSI)           SPIRE server starts once the gp3 class exists
-        -> storage-class (gp3 default, gp2 demoted)                 its claim binds
+        -> cilium (Gateway API CRDs, Cilium)
+        -> eks-nodes (Spot nodes Ready, CoreDNS, EBS CSI)
+        -> storage-class (gp3 default, gp2 demoted)
         -> argocd-bootstrap
              namespaces argocd, external-secrets
              ServiceAccount external-secrets/external-secrets (+ IAM role annotation)
@@ -57,7 +57,6 @@ network -> eks-cluster (control plane, access entries)
         -> alb, dns (independent of the above)                                                          |
                                                                                                         v
                                                        Application argocd: Argo CD re-applies its OWN full values (Dex, RBAC ...)
-                                                       post-sync Job: restarts Cilium once the SPIRE server is Ready
                                                        External Secrets Operator (serviceAccount.create=false, name=external-secrets)
                                                        Kyverno and policies, Gateway and HTTPRoutes, Dex, Backstage, the shop ...
 ```
@@ -105,59 +104,42 @@ the person's own IAM identity (cluster-admin through `admin_user_names`) and nee
 EKS ships only the legacy `gp2` StorageClass. `modules/storage-class` creates `gp3` (EBS CSI driver, encrypted, `WaitForFirstConsumer`,
 expandable, reclaim `Delete`) through a tiny local Helm chart and makes it the only default. EKS owns `gp2`, so Helm cannot edit it: its
 default annotation is turned off with the Kubernetes provider's `kubernetes_annotations`, the only use of that provider in the stack.
-EBS volumes belong to one zone: a pod with a volume (the SPIRE server, the databases) can only restart in that zone.
+EBS volumes belong to one zone: a pod with a volume (Loki, Mimir, Grafana) can only restart in that zone.
 
 Volumes the cluster creates are not Terraform resources. `scripts/destroy-prepare.sh` deletes the claims and waits for the driver to
 delete the volumes; `scripts/destroy-verify.sh` lists what is left. Databases on RDS are Terraform resources and are destroyed by it.
 
 ## Cilium
 
+Cilium is only the network layer: pod networking, Services and network policies. Istio (ambient) does mutual TLS, who-calls-whom
+rules and ingress.
+
 | Setting | Value | Why |
 |---|---|---|
 | Routing | tunnel (VXLAN, UDP 8472) | pods need no VPC addresses; the VPC stays small |
 | Pod CIDR | 10.244.0.0/16, a /24 per node | must not overlap the VPC (10.0.0.0/16) or services (172.20.0.0/16) |
 | kube-proxy | replaced | Cilium implements Services; it reaches the API server by its DNS name |
-| Gateway API | on, `hostNetwork` | no Service of type LoadBalancer, see [the ALB and the Gateway](alb-and-gateway.md) |
-| Hubble | on (relay, UI) | flow visibility; the portal's Network view reads it |
-| Mutual authentication | SPIFFE/SPIRE, `cilium_mutual_authentication_enabled` | policies with `authentication.mode: required`; Cilium installs the SPIRE server (gp3 volume) in `cilium-spire` |
-| Encryption | WireGuard with node encryption, `cilium_encryption_enabled` | traffic between nodes; UDP 51871 is open between the nodes |
-| Operator | 2 replicas | highly available |
+| `socketLB.hostNamespaceOnly` | `true` | with kube-proxy replacement, Istio ambient needs Services translated outside the pod's namespace |
+| `cni.exclusive` | `false` | otherwise Cilium removes Istio's CNI plugin |
+| `bpf.masquerade` | unset (off) | BPF masquerading breaks ambient health checks; check in session 1 |
+| Gateway API | off in Cilium | Istio's gateways take over; only the CRDs are installed here |
+| Operator | 2 replicas on the `platform` pool | nodeSelector and toleration for `node-restriction.kubernetes.io/pool=platform`; the other pools are tainted |
 
-### Mutual authentication and encryption
-
-- **SPIRE** is Cilium's own installation (`authentication.mutual.spire.install`) with settings of its own. The
-  server runs as root: the image's uid 1000 cannot bind the admin socket in the root-owned hostPath directory, `cilium-init`
-  cannot register Cilium's identities through its `/proc` (that needs the same uid or `CAP_SYS_PTRACE`), and on EKS it could not write
-  the root-owned EBS volume either. The container gets no extra capabilities. The CA lives on a PVC of the explicitly named `gp3` class,
-  so a restart does not change the trust domain. Cilium has deprecated this feature in 1.20 (removal announced for 1.21).
-- **Ordering that Terraform cannot express.** Cilium is installed before the nodes, and the SPIRE server needs a node and a volume. On a
-  fresh build the SPIRE server is Pending, then starts when a node is Ready and `gp3` exists (the claim binds by itself). Nodes do not
-  wait for SPIRE and traffic flows without authentication meanwhile. Cilium's agents and operator pick up their SPIFFE identity only after
-  a **restart once the server is Ready**; that restart is a post-sync Job in the GitOps repository, not a Terraform step. Until it has
-  run, a policy that *requires* authentication drops traffic ("no SPIFFE ID"), so workloads that need it come after that Job.
-- **WireGuard** works with tunnel (VXLAN) routing (traffic is encapsulated twice, Cilium subtracts both overheads from the MTU), with
-  kube-proxy replacement and with Hubble. Node encryption (beta) also covers the host-network Gateway Envoy's traffic to pods on other
-  nodes; traffic from the ALB into the node comes from outside the cluster and is not encrypted by Cilium. Pods on the same node are not
-  encrypted, by design. Strict mode is off (it would drop traffic during a half-finished rollout).
-- **The Gateway keeps working**: Envoy listens in host-network mode, which neither SPIRE nor WireGuard changes. A policy cannot require
-  mutual authentication for traffic that comes from the Gateway (the `ingress` identity has no SPIFFE ID).
+There is no encryption or authentication in Cilium: Istio mTLS encrypts what is in the mesh. Traffic outside the mesh is not
+encrypted between nodes, so every namespace that talks must be enrolled. Flow visibility (Hubble) is not installed; for a blocked
+connection run `cilium-dbg monitor --type drop` in the Cilium pod on the node.
 
 ### Risks of the first Deploy with these settings
 
 None of this could be tested without building the cluster.
 
-1. **Kernel.** WireGuard needs `CONFIG_WIREGUARD` (Linux 5.6+; the Amazon Linux 2023 AMI has a 6.x kernel, but its configuration was not
-   verified on a node). If the agent cannot create `cilium_wg0` it does not start and the node group never becomes active. Set
-   `cilium_encryption_enabled = false` first.
-2. **SPIRE before the nodes.** If the Cilium operator blocked on SPIRE at start-up, the cluster-pool IPAM (the operator hands out pod CIDRs)
-   would block with it and the cluster would deadlock. Cilium documents the connection as retried in the background, but this has not been tried
-   here: `cilium_mutual_authentication_enabled = false` is the way out.
-3. **Webhooks and the overlay.** The EKS control plane cannot reach pod addresses (the pod CIDR is not routed in the VPC). Every admission webhook of a
-   component installed through Git (Kyverno, External Secrets, cert-manager ...) must run with `hostNetwork: true` on a port the node security
-   group opens from the control plane (4443, 6443, 8443, 9443 or 10250), or the API server cannot call it.
-4. **Zonal volume.** The SPIRE server's EBS volume stays in one zone; if a Spot interruption leaves no node in that zone for a while, the
-   server stays Pending (agents keep working with their cached identities until these expire).
-5. **Node encryption** is beta in Cilium; `cilium_node_encryption_enabled = false` keeps only pod-to-pod encryption.
+1. **Webhooks and the overlay.** The EKS control plane cannot reach pod addresses (the pod CIDR is not routed in the VPC). Every admission webhook of a
+   component installed through Git (Kyverno, External Secrets, istiod, cert-manager ...) must run with `hostNetwork: true` on a port the node security
+   group opens from the control plane, or the API server cannot call it.
+2. **Cilium with Istio ambient.** The combination of kube-proxy replacement, the overlay, `socketLB.hostNamespaceOnly` and ambient health
+   checks is untested here; the first Deploy proves it.
+3. **Operator placement.** The operator hands out the pod CIDRs, so it must start on a platform node before the other nodes are ready; it
+   tolerates the not-ready taints for that reason.
 
 ## Nodes
 
@@ -192,7 +174,7 @@ plugin tolerates every taint and runs on every node.
 
 **Hardening.** The instance metadata service requires IMDSv2 with a hop limit of 1, so a pod cannot reach the node role's credentials
 (the node's own processes still can). Pods that need AWS use IAM roles for service accounts (the EBS CSI driver, the External Secrets
-role, later Karpenter and the Load Balancer Controller, which also get the region and the VPC id as settings); Cilium and the Gateway run in the host network and are not affected. The EBS CSI driver may log that it cannot reach the
+role, later Karpenter and the Load Balancer Controller, which also get the region and the VPC id as settings); Cilium runs in the host network and is not affected. The EBS CSI driver may log that it cannot reach the
 metadata service and falls back to the Kubernetes API for the node's zone and instance ID; it still works. The root volume is encrypted
 (gp3, the account's default EBS key).
 

@@ -1,5 +1,5 @@
 variable "name" {
-  description = "Name of the StorageClass to create (gp3). Charts and the SPIRE server's claim refer to it by this name."
+  description = "Name of the StorageClass to create (gp3). Charts refer to it by this name."
   type        = string
 }
 

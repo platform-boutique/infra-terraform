@@ -77,13 +77,6 @@ module "cilium" {
   gateway_crds_sha256 = var.gateway_crds_sha256
   pod_cidr            = var.pod_cidr
 
-  # SPIRE mutual authentication and WireGuard encryption (the restart that makes Cilium use its SPIFFE identity is done by GitOps).
-  mutual_authentication_enabled = var.cilium_mutual_authentication_enabled
-  spire_storage_class_name      = var.storage_class_name
-  spire_data_size               = var.spire_data_size
-  encryption_enabled            = var.cilium_encryption_enabled
-  node_encryption_enabled       = var.cilium_node_encryption_enabled
-
   depends_on = [module.eks_cluster]
 }
 
@@ -223,8 +216,7 @@ check "argocd_hostname_is_published" {
   }
 }
 
-# 7. The default StorageClass (gp3, encrypted). After the nodes module: that is where the EBS CSI driver is installed. The SPIRE server's
-#    claim (created earlier, by Cilium) is Pending until this class exists, then binds by itself.
+# 7. The default StorageClass (gp3, encrypted). After the nodes module: that is where the EBS CSI driver is installed.
 module "storage_class" {
   source = "../../modules/storage-class"
 

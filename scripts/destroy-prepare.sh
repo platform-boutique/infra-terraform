@@ -7,8 +7,6 @@
 #   - the instances Karpenter launched (they are not in the Terraform state and keep billing): this script, FIRST, before anything
 #     else removes Karpenter itself,
 #   - everything Git deployed (Kyverno, External Secrets, the shop, Argo CD itself ...): this script, through Argo CD,
-#   - Cilium, the SPIRE server and its volume (Terraform's, but the volume is an EBS volume Terraform does not know): this script
-#     deletes the claim, the EBS CSI driver deletes the volume,
 #   - Argo CD's and the root Application's Helm releases, the namespaces, the StorageClass: Terraform, after this script,
 #   - the RDS instance (and everything else AWS): Terraform, as ordinary resources. Nothing here touches them.
 #
@@ -173,18 +171,8 @@ for crd in $(kc get crd -o name 2> /dev/null | sed 's#.*/##' | grep -E '\.extern
 done
 endstep
 
-# --- 3. SPIRE ---------------------------------------------------------------------------------------------------------------------
-# The SPIRE server's data lives on a gp3 volume that the StatefulSet's claim holds. The StatefulSet belongs to the Cilium Helm release
-# (Terraform), which removes it later, but a claim that a running pod uses cannot be deleted: stop the server first.
-if kc -n cilium-spire get sts spire-server > /dev/null 2>&1; then
-  step "SPIRE server: stop it so its volume can be released"
-  kc -n cilium-spire scale sts/spire-server --replicas=0 || true
-  kc -n cilium-spire wait --for=delete pod -l app=spire-server --timeout=2m || true
-  endstep
-fi
-
-# --- 4. Volumes -------------------------------------------------------------------------------------------------------------------
-# Every PersistentVolumeClaim (Postgres, Loki, Mimir, Grafana, SPIRE ...) is an EBS volume that Terraform does not know. The StorageClass
+# --- 3. Volumes -------------------------------------------------------------------------------------------------------------------
+# Every PersistentVolumeClaim (Postgres, Loki, Mimir, Grafana ...) is an EBS volume that Terraform does not know. The StorageClass
 # reclaim policy is Delete, so deleting the claim makes the EBS CSI driver (still running: it is an add-on destroyed later) delete the
 # volume. Wait for the volumes (PersistentVolumes) to disappear, which means the driver has deleted them in AWS.
 step "PersistentVolumeClaims and the EBS volumes behind them"
@@ -197,7 +185,7 @@ if [ "$left" -gt 0 ]; then
 fi
 endstep
 
-# --- 5. Load balancers ------------------------------------------------------------------------------------------------------------
+# --- 4. Load balancers ------------------------------------------------------------------------------------------------------------
 # A Service of type LoadBalancer would make EKS create a Classic Load Balancer that Terraform does not know and that blocks the VPC.
 # None should exist (Kyverno denies them), but a destroy must not depend on that.
 step "Services of type LoadBalancer"
