@@ -166,8 +166,7 @@ automatically, because the target group is attached to the Auto Scaling group.
 (the node's own processes still can). Pods that need AWS use IAM roles for service accounts (the EBS CSI driver, the External Secrets
 role); Cilium and the Gateway run in the host network and are not affected. The EBS CSI driver may log that it cannot reach the
 metadata service and falls back to the Kubernetes API for the node's zone and instance ID; it still works. The root volume is encrypted
-(gp3, the account's default EBS key). Every node also gets a second container runtime, gVisor, installed and checksum-verified at boot:
-[gVisor](gvisor.md).
+(gp3, the account's default EBS key).
 
 Pod limit: the AWS AMI derives it from the instance's network interfaces (58 on `m5.xlarge`). It is not needed for Cilium's overlay;
 raise it with a kubelet setting if the cluster ever runs out of pod slots.

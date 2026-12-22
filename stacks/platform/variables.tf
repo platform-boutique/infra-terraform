@@ -168,24 +168,6 @@ variable "database_skip_final_snapshot" {
   type        = bool
 }
 
-# ==================================================================================================================================
-# gVisor (sandboxed runtime on every node)
-# ==================================================================================================================================
-variable "gvisor_release" {
-  description = "gVisor release installed on every node (gs://gvisor/releases/release/<release>/x86_64/)."
-  type        = string
-}
-
-variable "gvisor_sha512" {
-  description = "SHA-512 of that release's gvisor.tar.bz2, as published next to it: the node refuses a download that differs."
-  type        = string
-}
-
-variable "gvisor_platform" {
-  description = "gVisor platform: systrap works on ordinary EC2 instances (no KVM); kvm needs bare metal or nested virtualization."
-  type        = string
-}
-
 # ---- BEGIN section: Cilium security, storage class, Argo CD bootstrap --------------------------
 
 variable "cilium_mutual_authentication_enabled" {

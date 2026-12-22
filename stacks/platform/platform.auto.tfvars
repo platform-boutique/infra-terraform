@@ -55,15 +55,6 @@ database_backup_retention_days     = 7
 database_deletion_protection       = false
 database_skip_final_snapshot       = true
 
-# ----------------------------------------------------------------------------------------------------------------------------------
-# gVisor on every node (docs/gvisor.md). The release is pinned; the node verifies the SHA-512 gVisor publishes next to the tarball
-# (https://storage.googleapis.com/gvisor/releases/release/<release>/x86_64/gvisor.tar.bz2.sha512) and refuses a download that differs.
-# To update: pick a release, download its .sha512 file, compare it with the tarball, and change both values together.
-# systrap works on ordinary (non-metal) EC2 instances; kvm would need bare metal.
-gvisor_release  = "20261019.0"
-gvisor_sha512   = "7cbc2aeeee809dcccfb40e612504a1b76f2c119790cee59e482f7b35428cccc4f71705e7e322442d07d1f7d29b5d9e72e31319fc3088d6dcbec9fc7c1f0d8881"
-gvisor_platform = "systrap"
-
 # ---- BEGIN section: Cilium security, storage class, Argo CD bootstrap ------------------------------
 
 # Cilium: SPIFFE/SPIRE mutual authentication (beta; GitOps restarts Cilium once the SPIRE server is Ready) and WireGuard encryption.
