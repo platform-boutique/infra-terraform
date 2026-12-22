@@ -1,7 +1,7 @@
 # infra-terraform
 
 Terraform for the platform-demo AWS environment: a highly available VPC, an EKS cluster with Cilium as an overlay network, three Spot
-node pools (prod, nonprod, platform), a Multi-AZ PostgreSQL database, an ALB that Terraform owns, and HTTPS for `platform-demo.click`. **Every AWS resource is created and destroyed by Terraform; Kubernetes creates none.**
+node pools (prod, nonprod, platform), a PostgreSQL database and a Valkey cache per switched-on environment (today dev), a database for Backstage, an ALB that Terraform owns, and HTTPS for `platform-demo.click`. **Every AWS resource is created and destroyed by Terraform; Kubernetes creates none.**
 
 ```
 internet --:443--> ALB (TLS ends here; port 80 redirects; public /24 subnets, 3 zones) --node port--> nodes (private /24 subnets, 3 zones, Spot) --> Istio gateway (prod, other) --> Services
@@ -13,7 +13,7 @@ internet --:443--> ALB (TLS ends here; port 80 redirects; public /24 subnets, 3 
 | `stacks/bootstrap` | What everything stands on, never destroyed: the state bucket and GitHub's OIDC provider with the pipeline's two roles. Applied by a person with `scripts/bootstrap.sh`. |
 | `stacks/foundation` | What outlives the platform: the ACM certificate for the domain and the SES domain identity (with DKIM) the platform sends mail from. |
 | `stacks/platform` | The platform: composes the modules below. Built and destroyed through the pipeline. |
-| `modules/` | `network`, `eks-cluster`, `cilium` (Cilium, Gateway API CRDs), `eks-nodes` (one node group per pool), `karpenter` (its AWS side), `storage-class` (default gp3), `argocd-bootstrap` (Argo CD, root Application; Git takes over), `alb`, `certificate`, `dns`, `database` (Multi-AZ RDS), `secrets-access` (one External Secrets role per tenant), `irsa-role`, `ses-identity` (each explained in [Architecture](docs/architecture.md)). |
+| `modules/` | `network`, `eks-cluster`, `cilium` (Cilium, Gateway API CRDs), `eks-nodes` (one node group per pool), `karpenter` (its AWS side), `storage-class` (default gp3), `argocd-bootstrap` (Argo CD, root Application; Git takes over), `alb`, `certificate`, `dns`, `database` (RDS for PostgreSQL), `valkey` (ElastiCache Serverless), `secrets-access` (one External Secrets role per tenant), `irsa-role`, `ses-identity` (each explained in [Architecture](docs/architecture.md)). |
 | `scripts/` | `bootstrap.sh`, `state-bucket.sh`, the destroy helpers, `update-gateway-api-crds.sh`. |
 | `docs/` | The documentation, rendered in the developer portal. |
 

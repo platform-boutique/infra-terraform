@@ -8,7 +8,7 @@ Three Terraform projects with separate state, split by how long their contents l
 |---|---|---|---|
 | `stacks/bootstrap` | state bucket and its KMS key, GitHub OIDC provider, the plan and apply roles | forever | a person, with `scripts/bootstrap.sh` (the pipeline's own roles live here) |
 | `stacks/foundation` | the ACM certificate for the domain, the SES domain identity with DKIM, the S3 buckets of the observability stacks | forever | the Foundation workflow |
-| `stacks/platform` | network, EKS, Cilium, nodes, the gp3 StorageClass, Argo CD (bootstrap), ALB, DNS records, the database, the IAM roles of pods | hours, then destroyed | the Deploy and Destroy workflows |
+| `stacks/platform` | network, EKS, Cilium, nodes, the gp3 StorageClass, the gp3 StorageClass, Argo CD (bootstrap), ALB, DNS records, the databases and caches, the External Secrets roles | hours, then destroyed | the Deploy and Destroy workflows |
 
 A destroy of the platform therefore cannot touch the certificate, the hosted zone, the state or the roles. Every value of the
 environment is in `stacks/<stack>/<stack>.auto.tfvars`; modules have no environment defaults, so there is one place to change a size,
@@ -191,7 +191,7 @@ A group spreads its nodes over its subnets but does not guarantee one node per z
   has removed them (an update of a node group's taints does change running nodes),
 - the cluster's node security group (nodes allow each other, the control plane and the ALB reach them) **and** a security group of its pool,
   `<name>-pool-<pool>`, tagged `platform.demo/pool=<pool>`. The pool group has no rules; it is the identity the databases and caches admit
-  (prod RDS and Redis only prod nodes, and so on: INFRA-PLAN MT-9, wired in P3). Karpenter's nodes of a pool get the same group.
+  (prod's only prod nodes, dev's and stage's only nonprod, Backstage's only platform: INFRA-PLAN MT-9). Karpenter's nodes of a pool get the same group.
 
 CoreDNS and the EBS CSI controller are EKS add-ons configured to run on the `platform` pool (selector and tolerations); the EBS CSI node
 plugin tolerates every taint and runs on every node. Argo CD's bootstrap install is placed on the `platform` pool the same way.
@@ -238,22 +238,51 @@ EKS access entries, no `aws-auth` ConfigMap. Cluster-admin: the apply role (`adm
 is open to every address (`api_allowed_cidrs`) and every request is authenticated by IAM; the private endpoint is on for the nodes.
 Secrets are encrypted with a customer-managed KMS key. The control plane logs (all five types) go to CloudWatch for 7 days.
 
-## Database
+## Databases
 
-Backstage's catalog lives in a **Multi-AZ RDS for PostgreSQL** instance (not Aurora), `modules/database`, `<name>-backstage`.
+**RDS for PostgreSQL** (not Aurora), `modules/database`, up to four instances (until stage and prod are deployed, INFRA-PLAN P6, only
+Backstage's and dev's are switched on):
+
+| Instance | Used by | Class | Multi-AZ | 5432 from the pool |
+|---|---|---|---|---|
+| `<name>-backstage` | Backstage's catalog | `db.t4g.small` | yes | `platform` |
+| `<name>-dev` | dev's services | `db.t4g.micro` | no | `nonprod` |
+| `<name>-stage` | stage's services | `db.t4g.micro` | no | `nonprod` |
+| `<name>-prod` | prod's services | `db.t4g.small` | yes | `prod` |
+
+The environment instances (`data.tf`, `data.auto.tfvars`) hold one database and user per service; an in-cluster job creates them (RDS is
+private), so the instances are created empty and their master user is `postgres`. An environment has a database and a cache only
+while it has an entry in `data_environments`. The other settings are the same for all four:
 
 | Setting | Value | Why |
 |---|---|---|
 | Engine | PostgreSQL 17 (`17.11`), minor upgrades automatic | the newest 17.x RDS offers; later minors are applied in the maintenance window |
-| Instance, storage | `db.t4g.small`, gp3 20 GiB growing to 50, encrypted with a customer-managed KMS key | small and cheap; the same key encrypts the backups and the master password secret |
-| Availability | Multi-AZ: a synchronous standby in the second zone, automatic failover | survives the loss of a zone |
-| Network | DB subnet group on the private subnets, not public; 5432 only from the **nodes' security group** | pods use the Cilium overlay and leave through the node, so the node security group is the source |
+| Storage | gp3 20 GiB growing to 50, encrypted with a customer-managed KMS key per instance | the same key encrypts the backups and the master password secret |
+| Availability | Multi-AZ (Backstage, prod): a synchronous standby in a second zone, automatic failover | survives the loss of a zone |
+| Network | DB subnet group on the private subnets, not public; 5432 only from **one node pool's security group** | pods use the Cilium overlay and leave through the node, so the node's security groups are the source |
 | TLS | required (`rds.force_ssl = 1` in the parameter group) | clients use `sslmode=require` or stricter |
 | Backups, logs | 7 days of automated backups with point-in-time recovery; the `postgresql` log exported to CloudWatch (7 days) | |
-| Authentication | master user `backstage`, password generated and kept by RDS in Secrets Manager; IAM database authentication on | the password never reaches the state |
+| Authentication | master user `backstage` or `postgres`, password generated and kept by RDS in Secrets Manager; IAM database authentication on | the password never reaches the state |
 | Off | Performance Insights, enhanced monitoring | cost; accepted risks are written next to the resources (inline `#checkov:skip`) |
 
 The environment is ephemeral and destroyed on purpose, so `database_deletion_protection = false` and `database_skip_final_snapshot = true`
 in `platform.auto.tfvars`. **A production environment sets `database_deletion_protection = true` and `database_skip_final_snapshot = false`**
-(the final snapshot is then named `<name>-backstage-final`; delete or rename it before recreating the database with the same name). How the
+(the final snapshot is then named `<instance>-final`; delete or rename it before recreating the database with the same name). How the
 cluster gets the connection details and the password: [Secrets and the database](secrets.md).
+
+## Caches
+
+One **ElastiCache Serverless** cache, engine Valkey, for each environment of `data_environments` (today dev; `modules/valkey`,
+`<name>-<environment>`); Backstage has none. Carts are the only data.
+
+| Setting | Value |
+|---|---|
+| Network | private subnets of the three zones; 6379 (and the reader port 6380) only from the environment's node pool |
+| TLS | always on (serverless); clients speak cluster mode |
+| Access | a Valkey user group with one user, `<name>-<environment>`, rules `valkey_access_string`; a Valkey group needs no `default` user |
+| Password | generated by Terraform as an ephemeral value, written only to the user and to the Secrets Manager secret `platform-demo/<environment>/valkey`; never in the state |
+| Encryption at rest | a customer-managed KMS key per cache, also used for that secret |
+
+A new password: raise `valkey_password_version` in `data.auto.tfvars` and apply. Do the same if an apply failed between writing the user and
+writing the secret (the two would not match). Not tested before the first deploy: the access rules on ElastiCache and cart-service against a
+serverless cache.

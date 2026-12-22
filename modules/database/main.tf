@@ -1,14 +1,14 @@
-# A Multi-AZ RDS for PostgreSQL instance (not Aurora) for Backstage's catalog, in the private subnets.
+# An RDS for PostgreSQL instance (not Aurora) in the private subnets: one for Backstage and one per environment (INFRA-PLAN DB-1).
 #
-#   pods (Cilium overlay) --leave through the node--> node security group --5432--> database security group --> RDS (primary + standby in a second zone)
+#   pods (Cilium overlay) --leave through the node--> pool security group --5432--> database security group --> RDS (Multi-AZ: a standby in a second zone)
 #
-# - Reachable only from the nodes' security group, never from the internet (publicly_accessible = false, private subnets, no route in).
+# - Reachable only from the security groups given (the node pool that uses it, MT-9), never from the internet (publicly_accessible = false, private subnets, no route in).
 # - TLS is required (rds.force_ssl in the parameter group); the storage, the backups and the master user secret are encrypted with
 #   one customer-managed key made here.
 # - The master password is generated and kept by RDS in Secrets Manager (manage_master_user_password): it is never in a variable,
 #   in the plan or in the state. RDS rotates it by itself every 7 days, so whoever reads the secret must read it again (External
 #   Secrets refreshes, a Reloader restarts the pods; see docs/secrets.md). Its ARN is an output; modules/secrets-access lets the
-#   External Secrets role read exactly that secret.
+#   External Secrets role read exactly that secret. Its name is random, so it carries the tag platform.demo/db=<identifier> to be found by.
 # - The NON-secret connection details (host, port, database, user) are written as plain Parameter Store String parameters, the contract
 #   with GitOps: nothing in Git has to know the generated host name. They vanish with the platform.
 #
@@ -48,7 +48,7 @@ resource "aws_db_subnet_group" "this" {
 
 resource "aws_security_group" "this" {
   name_prefix = "${var.identifier}-db-"
-  description = "Database ${var.identifier}: PostgreSQL from the nodes only"
+  description = "Database ${var.identifier}: PostgreSQL from its node pool only"
   vpc_id      = var.vpc_id
 
   tags = merge(var.tags, { Name = "${var.identifier}-db" })
@@ -60,10 +60,12 @@ resource "aws_security_group" "this" {
 
 # Pods use an overlay and leave through the node (source NAT), so the source is the node security group. There is no egress rule: a
 # database opens no connection of its own (RDS maintenance, backups and failover do not use the security group).
-resource "aws_vpc_security_group_ingress_rule" "postgres_from_nodes" {
+resource "aws_vpc_security_group_ingress_rule" "postgres" {
+  for_each = var.client_security_group_ids
+
   security_group_id            = aws_security_group.this.id
-  description                  = "PostgreSQL from the nodes"
-  referenced_security_group_id = var.client_security_group_id
+  description                  = "PostgreSQL from the ${each.key} pool"
+  referenced_security_group_id = each.value
   from_port                    = 5432
   to_port                      = 5432
   ip_protocol                  = "tcp"
@@ -113,6 +115,7 @@ resource "aws_cloudwatch_log_group" "postgresql" {
 
 # --- The instance ------------------------------------------------------------------------------------------------------------
 resource "aws_db_instance" "this" {
+  #checkov:skip=CKV_AWS_157:Multi-AZ is a variable: on for prod and Backstage, off for dev and stage on purpose (cost, INFRA-PLAN DB-3).
   #checkov:skip=CKV_AWS_118:Enhanced monitoring (a second IAM role and a per-second metrics stream) is not worth its cost here; CloudWatch's standard RDS metrics stay on.
   #checkov:skip=CKV_AWS_353:Performance Insights is off: the free 7-day tier is not needed for a catalog database in a test environment. Switch it on (with the key above) when the load needs a closer look.
   #checkov:skip=CKV_AWS_354:Performance Insights is off, so there is nothing to encrypt.
@@ -138,8 +141,8 @@ resource "aws_db_instance" "this" {
   manage_master_user_password   = true
   master_user_secret_kms_key_id = aws_kms_key.this.arn
 
-  # A standby in the second zone with synchronous replication and automatic failover.
-  multi_az = true
+  # Multi-AZ: a standby in the second zone with synchronous replication and automatic failover.
+  multi_az = var.multi_az
 
   db_subnet_group_name   = aws_db_subnet_group.this.name
   vpc_security_group_ids = [aws_security_group.this.id]
@@ -173,6 +176,14 @@ resource "aws_db_instance" "this" {
   depends_on = [aws_cloudwatch_log_group.postgresql]
 }
 
+# The Secrets Manager secret RDS creates is named rds!db-<random id>. With several instances the External Secrets Operator needs to
+# tell them apart without an ARN in Git: it finds each one by this tag.
+resource "aws_secretsmanager_tag" "master_user_secret" {
+  secret_id = aws_db_instance.this.master_user_secret[0].secret_arn
+  key       = "platform.demo/db"
+  value     = var.identifier
+}
+
 # --- Connection details for GitOps -------------------------------------------------------------------------------------------
 # Plain String parameters: host, port, database and user are not secret, so their state exposure does not matter and they disappear
 # with the platform (unlike the hand-made SecureString parameters of docs/secrets.md). The password is NOT here: it stays in the
@@ -181,7 +192,7 @@ locals {
   connection_parameters = {
     host     = aws_db_instance.this.address
     port     = tostring(aws_db_instance.this.port)
-    database = aws_db_instance.this.db_name
+    database = var.database_name != null ? var.database_name : "postgres"
     username = aws_db_instance.this.username
   }
 }

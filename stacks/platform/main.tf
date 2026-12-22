@@ -206,8 +206,9 @@ module "dns" {
 }
 
 # 6. Read access to the secrets in Parameter Store for the External Secrets Operator (installed later through GitOps): one role per
-#    tenant, each limited to its own paths (MT-8). dev, stage and prod read /<prefix>/<env>; the platform reads the paths listed in
-#    platform_parameter_paths and the one Secrets Manager secret RDS keeps Backstage's database password in (see "The database").
+#    tenant, each limited to its own paths (MT-8). dev, stage and prod read /<prefix>/<env> and the Secrets Manager secrets of their
+#    own database and cache (data.tf); the platform reads the paths listed in platform_parameter_paths and the one Secrets Manager
+#    secret RDS keeps Backstage's database password in (see "The database").
 module "secrets_access" {
   source = "../../modules/secrets-access"
 
@@ -218,8 +219,10 @@ module "secrets_access" {
   tenants = merge(
     {
       for env in var.secret_environments : env => {
-        service_account = "${local.external_secrets_namespace}/external-secrets-${env}"
-        parameter_paths = ["${var.secrets_parameter_prefix}/${env}"]
+        service_account     = "${local.external_secrets_namespace}/external-secrets-${env}"
+        parameter_paths     = ["${var.secrets_parameter_prefix}/${env}"]
+        secret_arns         = lookup(local.environment_secret_arns, env, [])
+        secret_kms_key_arns = lookup(local.environment_secret_kms_key_arns, env, [])
       }
     },
     {
@@ -234,18 +237,19 @@ module "secrets_access" {
 }
 
 # ==================================================================================================================================
-# The database (Backstage's catalog): Multi-AZ RDS for PostgreSQL in the private subnets, reachable only from the nodes.
+# The database (Backstage's catalog): Multi-AZ RDS for PostgreSQL in the private subnets, reachable only from the platform nodes.
 # ==================================================================================================================================
 # The password never passes through Terraform: RDS keeps it in Secrets Manager (module.secrets_access lets the External Secrets role
 # read exactly that secret). Host, port, database and user are written as plain String parameters under
-# <secrets_parameter_prefix>/rds/backstage/, where GitOps reads them. See docs/secrets.md.
+# <secrets_parameter_prefix>/rds/backstage/, where GitOps reads them. See docs/secrets.md. The environments' databases are in data.tf.
 module "database" {
   source = "../../modules/database"
 
   identifier                = "${var.name}-backstage"
   vpc_id                    = module.network.vpc_id
   subnet_ids                = module.network.private_subnet_ids
-  client_security_group_id  = module.eks_cluster.node_security_group_id
+  client_security_group_ids = { platform = module.eks_nodes.pool_security_group_ids["platform"] }
+  multi_az                  = true
   engine_version            = var.database_engine_version
   instance_class            = var.database_instance_class
   allocated_storage_gib     = var.database_allocated_storage_gib
