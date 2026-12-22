@@ -8,7 +8,7 @@ Three Terraform projects with separate state, split by how long their contents l
 |---|---|---|---|
 | `stacks/bootstrap` | state bucket and its KMS key, GitHub OIDC provider, the plan and apply roles | forever | a person, with `scripts/bootstrap.sh` (the pipeline's own roles live here) |
 | `stacks/foundation` | the ACM certificate for the domain, the SES domain identity with DKIM, the S3 buckets of the observability stacks | forever | the Foundation workflow |
-| `stacks/platform` | network, EKS, Cilium, nodes, the gp3 StorageClass, Argo CD (bootstrap), ALB, DNS records, the database, the External Secrets role | hours, then destroyed | the Deploy and Destroy workflows |
+| `stacks/platform` | network, EKS, Cilium, nodes, the gp3 StorageClass, Argo CD (bootstrap), ALB, DNS records, the database, the IAM roles of pods | hours, then destroyed | the Deploy and Destroy workflows |
 
 A destroy of the platform therefore cannot touch the certificate, the hosted zone, the state or the roles. Every value of the
 environment is in `stacks/<stack>/<stack>.auto.tfvars`; modules have no environment defaults, so there is one place to change a size,
@@ -67,7 +67,7 @@ External Secrets Operator, the Gateway, the shop) is Git's. Only the Helm provid
 annotation, see Storage): it is the one that can plan before the cluster exists.
 
 **The hand-over, and why Terraform and Argo CD do not fight.** The Helm release `argocd` is *bootstrap only*. Its values are the
-minimum needed to get in (public URL, plain HTTP behind the ALB, no Dex, no notifications, a `ClusterIP` Service). After the root
+minimum needed to get in (platform pool placement, public URL, plain HTTP behind the ALB, no Dex, no notifications, a `ClusterIP` Service). After the root
 Application syncs, the Application `argocd` of the Helm repository (same release name and namespace, same chart version, values from
 Git) re-applies every resource of the release with the full configuration and from then on manages and upgrades Argo CD. To keep
 Terraform out of the way:
@@ -134,8 +134,9 @@ connection run `cilium-dbg monitor --type drop` in the Cilium pod on the node.
 None of this could be tested without building the cluster.
 
 1. **Webhooks and the overlay.** The EKS control plane cannot reach pod addresses (the pod CIDR is not routed in the VPC). Every admission webhook of a
-   component installed through Git (Kyverno, External Secrets, istiod, cert-manager ...) must run with `hostNetwork: true` on a port the node security
-   group opens from the control plane, or the API server cannot call it.
+   component installed through Git (Kyverno, External Secrets, istiod, the Load Balancer Controller ...) must run with `hostNetwork: true` on a port the node security
+   group opens from the control plane, or the API server cannot call it. The community module's rules open 443, 4443, 6443, 8443, 9443,
+   10250 and 10251; `modules/eks-cluster` adds 15017 (istiod) and 9444 (Load Balancer Controller).
 2. **Cilium with Istio ambient.** The combination of kube-proxy replacement, the overlay, `socketLB.hostNamespaceOnly` and ambient health
    checks is untested here; the first Deploy proves it.
 3. **Operator placement.** The operator hands out the pod CIDRs, so it must start on a platform node before the other nodes are ready; it
@@ -179,24 +180,28 @@ A group spreads its nodes over its subnets but does not guarantee one node per z
 - the taint `platform.demo/pool=<pool>:NoSchedule`, because a label alone does not keep other pods away; Kyverno adds the
   matching `nodeSelector` and toleration from the namespace and rejects other tolerations,
 - the startup taint `node.cilium.io/agent-not-ready=true:NoExecute`, which the Cilium agent removes when it is ready, so no pod starts
-  before the pod network works. (No startup taint exists for the Istio CNI node agent that this plan knows of: INFRA-PLAN I-13 accepts
-  restarts of pods that start too early.)
+  before the pod network works,
+- the startup taint `cni.istio.io/not-ready=true:NoSchedule` (INFRA-PLAN I-13), which istiod removes when the Istio CNI agent on the node is
+  ready, so that pods are captured by the mesh from their start. Istio arrives through Argo CD, so everything that has to run before it
+  tolerates this taint: the Cilium operator, CoreDNS, the EBS CSI driver and Argo CD (all set here), istiod and the CNI agent, and whatever
+  Argo CD syncs before Istio (Helm repository). Both taints are put on a node when it joins; EKS does not add them back after their owner
+  has removed them (an update of a node group's taints does change running nodes),
 - the cluster's node security group (nodes allow each other, the control plane and the ALB reach them) **and** a security group of its pool,
   `<name>-pool-<pool>`, tagged `platform.demo/pool=<pool>`. The pool group has no rules; it is the identity the databases and caches admit
   (prod RDS and Redis only prod nodes, and so on: INFRA-PLAN MT-9, wired in P3). Karpenter's nodes of a pool get the same group.
 
-CoreDNS and the EBS CSI controller are EKS add-ons configured to run on the `platform` pool (selector and toleration); the EBS CSI node
-plugin tolerates every taint and runs on every node.
+CoreDNS and the EBS CSI controller are EKS add-ons configured to run on the `platform` pool (selector and tolerations); the EBS CSI node
+plugin tolerates every taint and runs on every node. Argo CD's bootstrap install is placed on the `platform` pool the same way.
 
 **Hardening.** The instance metadata service requires IMDSv2 with a hop limit of 1, so a pod cannot reach the node role's credentials
 (the node's own processes still can). Pods that need AWS use IAM roles for service accounts (the EBS CSI driver, the External Secrets
-role, later Karpenter and the Load Balancer Controller, which also get the region and the VPC id as settings); Cilium runs in the host network and is not affected. The EBS CSI driver may log that it cannot reach the
+role, Karpenter and the Load Balancer Controller, which also get the region and how to find the VPC as settings); Cilium runs in the host network and is not affected. The EBS CSI driver may log that it cannot reach the
 metadata service and falls back to the Kubernetes API for the node's zone and instance ID; it still works. The root volume is encrypted
 (gp3, the account's default EBS key).
 
 **Not verified before the first deploy** (INFRA-PLAN P2-17 checks them):
 
-1. That the Cilium startup taint, set through the node group, is removed by the agent and not put back by EKS.
+1. That both startup taints, set through the node group, are removed (by the Cilium agent and by istiod) and stay removed.
 2. That the EBS CSI add-on accepts the `controller` and `node` settings above (its schema: `aws eks describe-addon-configuration`).
 
 Pod limit: the AWS AMI derives it from the instance's network interfaces (58 on `m5.xlarge`). It is not needed for Cilium's overlay;

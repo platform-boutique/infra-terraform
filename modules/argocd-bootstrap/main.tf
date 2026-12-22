@@ -90,6 +90,16 @@ resource "helm_release" "argocd" {
   values = [yamlencode({
     global = {
       domain = var.hostname
+
+      # Every node is tainted by pool: Argo CD runs on the platform pool. It also tolerates the startup taint cni.istio.io/not-ready
+      # (modules/eks-nodes), because it is what installs Istio, whose istiod removes that taint.
+      nodeSelector = {
+        "platform.demo/pool" = "platform"
+      }
+      tolerations = [
+        { key = "platform.demo/pool", operator = "Equal", value = "platform", effect = "NoSchedule" },
+        { key = "cni.istio.io/not-ready", operator = "Exists", effect = "NoSchedule" },
+      ]
     }
 
     configs = {

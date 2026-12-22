@@ -9,13 +9,24 @@ data "aws_partition" "current" {}
 #   - the taint platform.demo/pool=<pool>:NoSchedule: a label alone does not keep other pods away. Kyverno (Helm repository) puts the
 #     matching nodeSelector and toleration on every tenant pod and rejects any other toleration.
 # Karpenter's extra nodes get the same label and taint from their NodePools.
+#
+# Two startup taints keep pods off a new node until it is ready for them (also on Karpenter's nodes). EKS puts them on a node when it
+# joins and does not add them back after their owner has removed them.
+#   - node.cilium.io/agent-not-ready (NoExecute): removed by the Cilium agent once the pod network works.
+#   - cni.istio.io/not-ready (NoSchedule): removed by istiod once the Istio CNI agent is ready, so that pods are captured by the mesh
+#     (I-13). Istio comes through Argo CD, so whatever has to run before it tolerates the taint: the Cilium operator, CoreDNS, the EBS CSI
+#     driver and Argo CD here, and in the Helm repository everything Argo CD syncs before Istio.
 locals {
   pool_label_key       = "platform.demo/pool"
   cilium_startup_taint = "node.cilium.io/agent-not-ready"
+  istio_startup_taint  = "cni.istio.io/not-ready"
 
-  # CoreDNS and the EBS CSI controller run on the platform pool, so they need its selector and toleration.
-  platform_selector   = { (local.pool_label_key) = "platform" }
-  platform_toleration = [{ key = local.pool_label_key, operator = "Equal", value = "platform", effect = "NoSchedule" }]
+  # CoreDNS and the EBS CSI controller run on the platform pool, so they need its selector and toleration, and they start before Istio.
+  platform_selector = { (local.pool_label_key) = "platform" }
+  platform_tolerations = [
+    { key = local.pool_label_key, operator = "Equal", value = "platform", effect = "NoSchedule" },
+    { key = local.istio_startup_taint, operator = "Exists", effect = "NoSchedule" },
+  ]
 }
 
 # A security group per pool (INFRA-PLAN MT-9). It has no rules of its own: the nodes keep the cluster's node security group (nodes
@@ -92,12 +103,16 @@ module "node_group" {
       value  = each.key
       effect = "NO_SCHEDULE"
     }
-    # Startup taint: Cilium's agent removes it when it is ready on the node, so no pod starts before the pod network works (the same
-    # taint is on Karpenter's nodes). NoExecute keeps out pods that do not tolerate it.
+    # The startup taints (see the top of this file).
     cilium = {
       key    = local.cilium_startup_taint
       value  = "true"
       effect = "NO_EXECUTE"
+    }
+    istio_cni = {
+      key    = local.istio_startup_taint
+      value  = "true"
+      effect = "NO_SCHEDULE"
     }
   }
 
@@ -107,7 +122,7 @@ module "node_group" {
 
   # IMDSv2 only, and one network hop: a pod (which is one hop further away than the node's own processes) cannot reach the instance
   # metadata service, so it cannot read the node role's credentials. Pods that need AWS use IRSA (the EBS CSI driver below, the
-  # External Secrets role, Karpenter, the Load Balancer Controller); Cilium and the gateways run in the host network and are not
+  # External Secrets role, Karpenter, the Load Balancer Controller); Cilium runs in the host network and is not
   # affected. Pods that need the region or the VPC id from the metadata service (the Load Balancer Controller) get them as settings
   # (INFRA-PLAN I-04). These are also the module's defaults, written down so that nothing changes them silently. (The EBS CSI driver may
   # log that it falls back from IMDS to the Kubernetes API for the node's zone and instance ID: it still works, see docs/architecture.md.)
@@ -140,11 +155,11 @@ resource "aws_eks_addon" "coredns" {
   cluster_name = var.cluster_name
   addon_name   = "coredns"
 
-  # CoreDNS runs on the platform pool (INFRA-PLAN C9): the pool's taint needs a toleration. It must not tolerate the Cilium startup
-  # taint: it cannot work before the pod network does.
+  # CoreDNS runs on the platform pool (INFRA-PLAN C9). It tolerates the Istio startup taint (Argo CD needs DNS to install Istio), but
+  # not the Cilium one: it cannot work before the pod network does.
   configuration_values = jsonencode({
     nodeSelector = local.platform_selector
-    tolerations  = local.platform_toleration
+    tolerations  = local.platform_tolerations
   })
 
   resolve_conflicts_on_create = "OVERWRITE"
@@ -194,12 +209,12 @@ resource "aws_eks_addon" "ebs_csi" {
   addon_name               = "aws-ebs-csi-driver"
   service_account_role_arn = aws_iam_role.ebs_csi.arn
 
-  # The controller runs on the platform pool (INFRA-PLAN C9). The node plugin is a DaemonSet that must run on every node, whatever its
+  # The controller runs on the platform pool (INFRA-PLAN C9) and may start before Istio. The node plugin is a DaemonSet that must run on every node, whatever its
   # taints (it mounts the volumes of every pool).
   configuration_values = jsonencode({
     controller = {
       nodeSelector = local.platform_selector
-      tolerations  = local.platform_toleration
+      tolerations  = local.platform_tolerations
     }
     node = {
       tolerateAllTaints = true
