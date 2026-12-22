@@ -7,9 +7,11 @@
 #
 #   Terraform (this module)                              Git (platform-demo-helm, gitops/)
 #   -----------------------                              ---------------------------------
-#   namespaces argocd, external-secrets, karpenter       apps/: projects, ApplicationSets, Kyverno, policies ...
+#   namespaces argocd, external-secrets, karpenter,      apps/: projects, ApplicationSets, Kyverno, policies ...
+#     stage-monitoring, prod-monitoring
 #   ServiceAccount external-secrets/external-secrets  -> apps/ (External Secrets Operator, serviceAccount.create=false)
-#   ServiceAccounts of the LB Controller and Karpenter -> layers/platform (their charts, serviceAccount.create=false)
+#   ServiceAccounts of the LB Controller, Karpenter,  -> their charts, serviceAccount.create=false
+#     observability backends
 #   helm release argocd (minimal bootstrap values)       apps/application-argocd.yaml: Argo CD manages itself
 #   helm release argocd-root (AppProject + root app) ->  the root app syncs apps/
 #
@@ -29,24 +31,22 @@ locals {
   external_secrets_ns      = split("/", var.external_secrets_service_account)[0]
   external_secrets_account = split("/", var.external_secrets_service_account)[1]
 
-  # namespace, name and IAM role of the other service accounts created here.
-  irsa_accounts = {
-    for key, a in {
-      loadBalancerController = { account = var.load_balancer_controller_service_account, role_arn = var.load_balancer_controller_role_arn }
-      karpenter              = { account = var.karpenter_service_account, role_arn = var.karpenter_role_arn }
-      } : key => {
-      namespace      = split("/", a.account)[0]
-      serviceAccount = split("/", a.account)[1]
-      roleArn        = a.role_arn
-    }
-  }
+  # The other service accounts with an IAM role (namespace/name => role ARN), and those of their namespaces that do not exist yet.
+  irsa_accounts = merge(
+    {
+      (var.load_balancer_controller_service_account) = var.load_balancer_controller_role_arn
+      (var.karpenter_service_account)                = var.karpenter_role_arn
+    },
+    merge([for stack, accounts in var.observability_service_accounts : { for a in accounts : a => var.observability_role_arns[stack] }]...),
+  )
+  restricted_namespaces = sort(distinct([for a, _ in local.irsa_accounts : split("/", a)[0] if split("/", a)[0] != "kube-system"]))
 }
 
 # --- Namespaces and the service accounts with IAM roles ----------------------------------------------------------------------------
 # Created here and not by Argo CD for two reasons:
 #  - a service account carries its IAM role's ARN (eks.amazonaws.com/role-arn), which contains the AWS account id and is only known to
-#    Terraform. Git is public and never holds it: the External Secrets, Load Balancer Controller and Karpenter charts in Git run with
-#    serviceAccount.create=false and simply use these accounts,
+#    Terraform. Git is public and never holds it: the External Secrets, Load Balancer Controller, Karpenter and observability
+#    charts in Git run with serviceAccount.create=false and simply use these accounts,
 #  - the Pod Security labels are in place before the first pod is created.
 # The Argo CD Applications may still use CreateNamespace/managedNamespaceMetadata on these namespaces: the labels are identical.
 # Released in kube-system (a namespace that Helm does not manage), so that uninstalling the release can delete the namespaces it created.
@@ -59,7 +59,7 @@ resource "helm_release" "prerequisites" {
   wait    = false
   timeout = 120
 
-  values = [yamlencode(merge({
+  values = [yamlencode({
     argocd = {
       namespace = local.argocd_namespace
     }
@@ -68,7 +68,15 @@ resource "helm_release" "prerequisites" {
       serviceAccount = local.external_secrets_account
       roleArn        = var.external_secrets_role_arn
     }
-  }, local.irsa_accounts))]
+    restrictedNamespaces = local.restricted_namespaces
+    serviceAccounts = [
+      for account, role_arn in local.irsa_accounts : {
+        namespace = split("/", account)[0]
+        name      = split("/", account)[1]
+        roleArn   = role_arn
+      }
+    ]
+  })]
 }
 
 # --- Argo CD, bootstrap only --------------------------------------------------------------------------------------------------------

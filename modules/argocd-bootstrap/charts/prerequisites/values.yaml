@@ -7,12 +7,6 @@ externalSecrets:
   # IAM role of the service account (eks.amazonaws.com/role-arn). Known only to Terraform: it contains the account id, which is why the
   # account is created here and not by the External Secrets chart in Git.
   roleArn: ""
-# The accounts of the AWS Load Balancer Controller and Karpenter, each with its IAM role. The controller's namespace exists (kube-system).
-loadBalancerController:
-  namespace: kube-system
-  serviceAccount: aws-load-balancer-controller
-  roleArn: ""
-karpenter:
-  namespace: karpenter
-  serviceAccount: karpenter
-  roleArn: ""
+# Further namespaces (Pod Security restricted) and service accounts, each account {namespace, name, roleArn}.
+restrictedNamespaces: []
+serviceAccounts: []

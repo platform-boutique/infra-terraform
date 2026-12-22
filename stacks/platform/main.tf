@@ -308,6 +308,8 @@ module "argocd_bootstrap" {
   load_balancer_controller_role_arn        = module.load_balancer_controller_role.role_arn
   karpenter_service_account                = module.karpenter.service_account
   karpenter_role_arn                       = module.karpenter.controller_role_arn
+  observability_service_accounts           = var.observability_service_accounts
+  observability_role_arns                  = { for stack, role in module.observability_role : stack => role.role_arn }
 
   # Nodes Ready, Cilium running, CoreDNS and the EBS CSI driver installed, the default StorageClass in place.
   depends_on = [module.cilium, module.eks_nodes, module.storage_class]
