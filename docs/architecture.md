@@ -147,7 +147,7 @@ None of this could be tested without building the cluster.
 
 Stage and prod each get their own observability stack (INFRA-PLAN OB-8). Their data is in S3 and survives a destroy of the platform:
 
-- **Buckets** (`stacks/foundation`, `modules/observability-buckets`): one per stack and backend, `platform-demo-obs-<stack>-<backend>-<account id>`
+- **Buckets** (`stacks/foundation`, `modules/observability-buckets`): one per stack and backend, `platform-demo-obs-<stack>-<backend>-7211f98b`
   for the backends `mimir-blocks`, `mimir-ruler`, `mimir-alertmanager`, `loki`, `tempo` and `pyroscope` (12 buckets). Encrypted (SSE-S3),
   all public access blocked, TLS only, no versioning. Objects expire after **14 days** (`observability_expiry_days`): the backends keep 7 days
   themselves, the bucket rule is the safety net while the cluster is off.
@@ -157,7 +157,9 @@ Stage and prod each get their own observability stack (INFRA-PLAN OB-8). Their d
 - **Grafana** has its own read-only role, `<cluster>-grafana-cloudwatch`, for the CloudWatch data source: metrics and alarms, and log queries on the
   cluster's control plane logs and the databases' logs only. Its service account is `grafana_service_account` (`monitoring/grafana`).
 
-The bucket names are built by the same rule in both stacks; if the rule changes, change it in `modules/observability-buckets` and in `stacks/platform/main.tf`.
+The suffix is a fixed value (`observability_bucket_suffix`, in both stacks' tfvars) and not the account id, so that the Helm repository can
+name the buckets. The names are built by the same rule in both stacks; if the rule changes, change it in `modules/observability-buckets`, in
+`stacks/platform/main.tf` and in the Helm repository's values.
 
 ## Nodes
 

@@ -250,6 +250,11 @@ variable "observability_service_accounts" {
   type        = map(list(string))
 }
 
+variable "observability_bucket_suffix" {
+  description = "Fixed end of the observability bucket names, the same as in stacks/foundation."
+  type        = string
+}
+
 variable "observability_backends" {
   description = "Buckets of each stack (the same list as stacks/foundation's observability_backends): the stack's role may use exactly these."
   type        = list(string)

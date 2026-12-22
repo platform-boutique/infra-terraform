@@ -348,12 +348,12 @@ module "email_service_role" {
 # ==================================================================================================================================
 # The buckets are in stacks/foundation (they keep the data across destroys); the roles are here because they trust this cluster's OIDC
 # provider, which is new on every build. One role per stack (stage, prod), for the pods of its backends: only its own buckets, built with
-# the rule of modules/observability-buckets (<name>-obs-<stack>-<backend>-<account id>).
+# the rule of modules/observability-buckets (<name>-obs-<stack>-<backend>-<suffix>).
 locals {
   observability_bucket_arns = {
     for stack in keys(var.observability_service_accounts) : stack => [
       for backend in var.observability_backends :
-      "arn:${data.aws_partition.current.partition}:s3:::${var.name}-obs-${stack}-${backend}-${data.aws_caller_identity.current.account_id}"
+      "arn:${data.aws_partition.current.partition}:s3:::${var.name}-obs-${stack}-${backend}-${var.observability_bucket_suffix}"
     ]
   }
 }
