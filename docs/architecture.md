@@ -7,7 +7,7 @@ Three Terraform projects with separate state, split by how long their contents l
 | Stack | Contains | Lives | Applied by |
 |---|---|---|---|
 | `stacks/bootstrap` | state bucket and its KMS key, GitHub OIDC provider, the plan and apply roles | forever | a person, with `scripts/bootstrap.sh` (the pipeline's own roles live here) |
-| `stacks/foundation` | the ACM certificate for the domain | forever | the Foundation workflow |
+| `stacks/foundation` | the ACM certificate for the domain, the SES domain identity with DKIM | forever | the Foundation workflow |
 | `stacks/platform` | network, EKS, Cilium, nodes, the gp3 StorageClass, Argo CD (bootstrap), ALB, DNS records, the database, the External Secrets role | hours, then destroyed | the Deploy and Destroy workflows |
 
 A destroy of the platform therefore cannot touch the certificate, the hosted zone, the state or the roles. Every value of the
@@ -87,7 +87,7 @@ Terraform out of the way:
 
 **Why the External Secrets service account is created here.** Its `eks.amazonaws.com/role-arn` annotation contains the AWS account id,
 which must not be in a public Git repository. The operator's chart in Git runs with `serviceAccount.create=false` and
-`name=external-secrets`; `secrets_access` trusts exactly `external-secrets/external-secrets` (`external_secrets_service_account`).
+`name=external-secrets`; the platform tenant's role in `secrets_access` trusts exactly `external-secrets/external-secrets` (`external_secrets_service_account`). The other tenants' roles trust `external-secrets/external-secrets-<env>`; those service accounts are not created yet (see [Secrets](secrets.md#one-role-per-tenant)).
 
 **Argo CD is reached only through the Gateway.** Its Service is `ClusterIP`; there is no `LoadBalancer` and no Ingress, so Kubernetes
 creates no AWS resource. `https://argocd.platform-demo.click` works once Git has created the Gateway and the HTTPRoute (`argocd` is in

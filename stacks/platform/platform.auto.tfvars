@@ -94,3 +94,11 @@ gitops_path                      = "gitops/apps"
 external_secrets_service_account = "external-secrets/external-secrets"
 
 # ---- END section ------------------------------------------------------------------------------------------------------------------
+
+# Secrets per tenant (INFRA-PLAN MT-8): dev, stage and prod each read only /platform-demo/<environment>; the platform reads these paths.
+# The service accounts of the three environments' stores are external-secrets/external-secrets-<environment>.
+secret_environments      = ["dev", "stage", "prod"]
+platform_parameter_paths = ["github-oauth", "github", "dockerhub", "rds/backstage"]
+
+# email-service sends through SES in prod only (namespace <env>-<app>, the chart's service account is named after the service).
+email_service_account = "prod-email-service/email-service"

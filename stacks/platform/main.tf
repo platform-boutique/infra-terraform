@@ -16,6 +16,9 @@ locals {
     { for n in var.admin_user_names : "user-${n}" => "${local.iam_arn_base}:user/${n}" },
   )
   viewer_principal_arns = { for n in var.viewer_role_names : "role-${n}" => "${local.iam_arn_base}:role/${n}" }
+
+  # Namespace of the External Secrets Operator and of the tenants' service accounts that its SecretStores use.
+  external_secrets_namespace = split("/", var.external_secrets_service_account)[0]
 }
 
 # The three address ranges are carved out by hand, so check them: an overlap would not fail anywhere until pods cannot reach services.
@@ -158,19 +161,32 @@ module "dns" {
   alb_zone_id  = module.alb.zone_id
 }
 
-# 6. Read access to the platform's secrets in Parameter Store for the External Secrets Operator (installed later through GitOps).
+# 6. Read access to the secrets in Parameter Store for the External Secrets Operator (installed later through GitOps): one role per
+#    tenant, each limited to its own paths (MT-8). dev, stage and prod read /<prefix>/<env>; the platform reads the paths listed in
+#    platform_parameter_paths and the one Secrets Manager secret RDS keeps Backstage's database password in (see "The database").
 module "secrets_access" {
   source = "../../modules/secrets-access"
 
   name              = module.eks_cluster.name
   oidc_provider_arn = module.eks_cluster.oidc_provider_arn
   oidc_provider     = module.eks_cluster.oidc_provider
-  parameter_prefix  = var.secrets_parameter_prefix
-  service_account   = var.external_secrets_service_account # the account module.argocd_bootstrap creates
 
-  # Also read-only access to the one Secrets Manager secret RDS keeps the database password in, and decrypt it (see "The database").
-  secret_arns         = [module.database.master_user_secret_arn]
-  secret_kms_key_arns = [module.database.kms_key_arn]
+  tenants = merge(
+    {
+      for env in var.secret_environments : env => {
+        service_account = "${local.external_secrets_namespace}/external-secrets-${env}"
+        parameter_paths = ["${var.secrets_parameter_prefix}/${env}"]
+      }
+    },
+    {
+      platform = {
+        service_account     = var.external_secrets_service_account # the account module.argocd_bootstrap creates
+        parameter_paths     = [for p in var.platform_parameter_paths : "${var.secrets_parameter_prefix}/${p}"]
+        secret_arns         = [module.database.master_user_secret_arn]
+        secret_kms_key_arns = [module.database.kms_key_arn]
+      }
+    },
+  )
 }
 
 # ==================================================================================================================================
@@ -242,10 +258,36 @@ module "argocd_bootstrap" {
   git_path     = var.gitops_path
 
   external_secrets_service_account = var.external_secrets_service_account
-  external_secrets_role_arn        = module.secrets_access.role_arn
+  external_secrets_role_arn        = module.secrets_access.role_arns["platform"]
 
   # Nodes Ready, Cilium running, CoreDNS and the EBS CSI driver installed, the default StorageClass in place.
   depends_on = [module.cilium, module.eks_nodes, module.storage_class]
 }
 
 # END section: storage class and Argo CD bootstrap
+
+# ==================================================================================================================================
+# email-service: sending through SES
+# ==================================================================================================================================
+# Real sending is prod only (dev and stage store mails and send nothing), so only prod's service account gets a role. It may send from
+# the domain identity of stacks/foundation and from nothing else. The ARN is built from the domain: the identity outlives this stack.
+data "aws_iam_policy_document" "email_ses" {
+  statement {
+    sid       = "SendFromTheDomainIdentity"
+    actions   = ["ses:SendEmail", "ses:SendRawEmail"]
+    resources = ["arn:${data.aws_partition.current.partition}:ses:${var.region}:${data.aws_caller_identity.current.account_id}:identity/${var.domain_name}"]
+  }
+}
+
+module "email_service_role" {
+  source = "../../modules/irsa-role"
+
+  name              = "${module.eks_cluster.name}-email-service"
+  description       = "email-service in prod: send mail through SES from the platform domain only"
+  oidc_provider_arn = module.eks_cluster.oidc_provider_arn
+  oidc_provider     = module.eks_cluster.oidc_provider
+  service_accounts  = [var.email_service_account]
+  policy_name       = "send-from-domain-identity"
+  policy_json       = data.aws_iam_policy_document.email_ses.json
+  tags              = local.tags
+}

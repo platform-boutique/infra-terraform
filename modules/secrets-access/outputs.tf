@@ -1,9 +1,4 @@
-output "role_arn" {
-  description = "IAM role of the External Secrets Operator: annotate its service account with eks.amazonaws.com/role-arn."
-  value       = aws_iam_role.external_secrets.arn
-}
-
-output "parameter_prefix" {
-  description = "Path the secrets live under."
-  value       = var.parameter_prefix
+output "role_arns" {
+  description = "IAM role of each tenant's SecretStore, keyed by tenant: annotate the tenant's service account with eks.amazonaws.com/role-arn."
+  value       = { for k, r in aws_iam_role.tenant : k => r.arn }
 }

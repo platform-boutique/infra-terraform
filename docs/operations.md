@@ -11,7 +11,7 @@ work; the pipeline uses its OIDC roles. Turn on MFA for that user, or use IAM Id
 
 1. `scripts/bootstrap.sh` (once): the state bucket, the OIDC provider and the two roles. It shows the plan and asks. Then set the
    repository variables it prints ([Pipeline](pipeline.md)).
-2. Actions -> **Foundation** (the certificate; needs the registered domain's hosted zone).
+2. Actions -> **Foundation** (the certificate and the SES domain identity; needs the registered domain's hosted zone).
 3. Actions -> **Deploy**, read the plan on the run page, approve. About 20 minutes: network 2, control plane 10, nodes 5, add-ons 3 (the database builds in parallel).
 
 Order of creation: network, control plane, Gateway API CRDs, Cilium, nodes (they become Ready because Cilium runs

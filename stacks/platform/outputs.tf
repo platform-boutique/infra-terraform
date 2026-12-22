@@ -75,13 +75,23 @@ output "nat_public_ips" {
 }
 
 output "external_secrets_role_arn" {
-  description = "IAM role for the External Secrets Operator's service account (annotation eks.amazonaws.com/role-arn)."
-  value       = module.secrets_access.role_arn
+  description = "IAM role of the platform tenant for the External Secrets Operator's service account (annotation eks.amazonaws.com/role-arn)."
+  value       = module.secrets_access.role_arns["platform"]
+}
+
+output "external_secrets_role_arns" {
+  description = "IAM role of each tenant's SecretStore (dev, stage, prod, platform), for the annotation eks.amazonaws.com/role-arn on that tenant's service account."
+  value       = module.secrets_access.role_arns
 }
 
 output "secrets_parameter_prefix" {
-  description = "Parameter Store path the External Secrets Operator may read."
-  value       = module.secrets_access.parameter_prefix
+  description = "Parameter Store path the secrets live under (each tenant reads only its own part of it)."
+  value       = var.secrets_parameter_prefix
+}
+
+output "email_service_role_arn" {
+  description = "IAM role of email-service in prod, for the annotation eks.amazonaws.com/role-arn on its service account."
+  value       = module.email_service_role.role_arn
 }
 
 # ==================================================================================================================================

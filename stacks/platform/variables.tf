@@ -215,3 +215,21 @@ variable "external_secrets_service_account" {
 }
 
 # ---- END section ------------------------------------------------------------------------------------------------------------------
+
+# ==================================================================================================================================
+# Secrets per tenant, and email-service
+# ==================================================================================================================================
+variable "secret_environments" {
+  description = "Environments that get their own secret role, reading <secrets_parameter_prefix>/<environment>. Each one's SecretStore uses the service account external-secrets-<environment> in the External Secrets namespace."
+  type        = list(string)
+}
+
+variable "platform_parameter_paths" {
+  description = "Parameter Store paths, relative to secrets_parameter_prefix, that the platform tenant may read (each with everything below it)."
+  type        = list(string)
+}
+
+variable "email_service_account" {
+  description = "namespace/name of email-service's service account in prod: the only account that may assume the SES sending role."
+  type        = string
+}

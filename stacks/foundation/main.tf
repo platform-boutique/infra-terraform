@@ -18,3 +18,12 @@ module "certificate" {
   # The shop has one host per environment: shop (prod), dev.shop and stage.shop. A wildcard covers one label, so *.domain does not cover the last two.
   additional_names = ["*.shop.${var.domain_name}"]
 }
+
+# The domain identity the platform sends mail from (email-service in prod), with DKIM. It outlives the platform like the certificate: the
+# verification records stay valid, and the SES sandbox request (a console step) is made once. The sending role is in stacks/platform.
+module "ses" {
+  source = "../../modules/ses-identity"
+
+  domain_name = var.domain_name
+  zone_id     = data.aws_route53_zone.this.zone_id
+}
