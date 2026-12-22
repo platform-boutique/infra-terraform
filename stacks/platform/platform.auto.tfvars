@@ -30,11 +30,29 @@ viewer_role_names = ["platform-demo-github-plan"]
 
 log_retention_days = 7
 
-# Nodes: Spot, 4 vCPU / 16 GiB, several families so Spot can pick whichever is cheapest and available.
-node_instance_types = ["m6i.xlarge", "m6a.xlarge", "m5.xlarge", "m5a.xlarge", "m7i.xlarge", "m7a.xlarge"]
-node_capacity_type  = "SPOT"
-node_count          = 2
-node_disk_size_gib  = 100
+# Nodes: one managed node group per pool, every node Spot, several families so Spot can pick whichever is cheapest and available
+# (INFRA-PLAN 5.2: prod 3 x xlarge in a, b, c; nonprod 2 x xlarge in a, b; platform 2 x 2xlarge in a, b; xlarge = 4 vCPU / 16 GiB,
+# 2xlarge = 8 vCPU / 32 GiB). Karpenter adds capacity beyond these (platform-demo-helm).
+node_pools = {
+  prod = {
+    instance_types = ["m6i.xlarge", "m6a.xlarge", "m5.xlarge", "m5a.xlarge", "m7i.xlarge", "m7a.xlarge"]
+    size           = 3
+    azs            = ["us-east-1a", "us-east-1b", "us-east-1c"]
+  }
+  nonprod = {
+    instance_types = ["m6i.xlarge", "m6a.xlarge", "m5.xlarge", "m5a.xlarge", "m7i.xlarge", "m7a.xlarge"]
+    size           = 2
+    azs            = ["us-east-1a", "us-east-1b"]
+  }
+  platform = {
+    instance_types = ["m6i.2xlarge", "m6a.2xlarge", "m5.2xlarge", "m5a.2xlarge", "m7i.2xlarge", "m7a.2xlarge"]
+    size           = 2
+    azs            = ["us-east-1a", "us-east-1b"]
+  }
+}
+node_capacity_type = "SPOT"
+# 100 GiB is the size of the single group before the pools; INFRA-PLAN I-06 wants smaller disks but names no size (open question).
+node_disk_size_gib = 100
 
 # The ALB forwards to this port on every node, where the Cilium Gateway listens (plain HTTP: TLS ends at the ALB).
 gateway_port = 8080

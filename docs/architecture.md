@@ -35,7 +35,7 @@ The community EKS module cannot create the cluster, Cilium and the nodes in one 
 1. **`eks-cluster`**: the control plane with *no* add-ons. EKS does not install the AWS VPC CNI, kube-proxy or CoreDNS here.
 2. **`cilium`**: the Gateway API CRDs (experimental channel, vendored unchanged in `modules/cilium/charts/gateway-api-crds`, checked against a SHA-256 and installed with the Helm provider, the only one that can plan before the cluster exists), then Cilium. It has to come before the nodes: a managed node group only becomes active when its
    nodes are Ready, and a node is not Ready until a CNI runs. Argo CD cannot do this job, because it needs nodes.
-3. **`eks-nodes`**: the Spot node group, CoreDNS and the EBS CSI driver (both need nodes).
+3. **`eks-nodes`**: the three Spot node groups (one per pool), CoreDNS and the EBS CSI driver (both need nodes).
 4. **`storage-class`**: the default `gp3` StorageClass, after the EBS CSI driver.
 5. **`argocd-bootstrap`**: Argo CD, the root Application, two namespaces and the External Secrets service account. Then Git takes over.
 
@@ -160,16 +160,48 @@ None of this could be tested without building the cluster.
 
 ## Nodes
 
-Managed node group `workers`, Amazon Linux 2023, **Spot**, two nodes, 100 GiB gp3 encrypted root volume, one Auto Scaling group over
-both private subnets. Instance types (all 4 vCPU / 16 GiB): m6i, m6a, m5, m5a, m7i, m7a `.xlarge`; Spot takes whichever is cheapest
-and available. Session Manager (no SSH) gives a shell. A Spot interruption replaces the node; the ALB registration follows
-automatically, because the target group is attached to the Auto Scaling group.
+Three managed node groups, one per pool (INFRA-PLAN 5.2), Amazon Linux 2023, **Spot** (every node), a 100 GiB gp3 encrypted root volume each
+(the size is an open question, see the plan's I-06). Instance types of each pool are in several families (m6i, m6a, m5, m5a, m7i, m7a) of the
+same size, so Spot takes whichever is cheapest and available. Session Manager (no SSH) gives a shell. A Spot interruption replaces the node
+in the same group; Karpenter (installed through Git) only adds capacity beyond these fixed nodes.
+
+| Pool | Nodes | Size | Zones | Runs |
+|---|---|---|---|---|
+| `prod` | 3 | `xlarge` (4 vCPU, 16 GiB) | a, b, c | prod services, Kafka, waypoint and gateway |
+| `nonprod` | 2 | `xlarge` | a, b | dev and stage |
+| `platform` | 2 | `2xlarge` (8 vCPU, 32 GiB) | a, b | Argo CD, Backstage, Kyverno, istiod, Karpenter, CoreDNS, observability ... |
+
+A group spreads its nodes over its subnets but does not guarantee one node per zone (Spot shortages): check the layout after the first deploy.
+
+**Pool labels, taints and security groups.** Every node of a pool has
+
+- the label `node-restriction.kubernetes.io/pool=<pool>`, which workloads select on (a kubelet cannot set or change labels under that prefix),
+- the label `platform.demo/pool=<pool>`, a readable copy,
+- the taint `node-restriction.kubernetes.io/pool=<pool>:NoSchedule`, because a label alone does not keep other pods away; Kyverno adds the
+  matching `nodeSelector` and toleration from the namespace and rejects other tolerations,
+- the startup taint `node.cilium.io/agent-not-ready=true:NoExecute`, which the Cilium agent removes when it is ready, so no pod starts
+  before the pod network works. (No startup taint exists for the Istio CNI node agent that this plan knows of: INFRA-PLAN I-13 accepts
+  restarts of pods that start too early.)
+- the cluster's node security group (nodes allow each other, the control plane and the ALB reach them) **and** a security group of its pool,
+  `<name>-pool-<pool>`, tagged `platform.demo/pool=<pool>`. The pool group has no rules; it is the identity the databases and caches admit
+  (prod RDS and Redis only prod nodes, and so on: INFRA-PLAN MT-9, wired in P3). Karpenter's nodes of a pool get the same group.
+
+CoreDNS and the EBS CSI controller are EKS add-ons configured to run on the `platform` pool (selector and toleration); the EBS CSI node
+plugin tolerates every taint and runs on every node.
 
 **Hardening.** The instance metadata service requires IMDSv2 with a hop limit of 1, so a pod cannot reach the node role's credentials
 (the node's own processes still can). Pods that need AWS use IAM roles for service accounts (the EBS CSI driver, the External Secrets
-role); Cilium and the Gateway run in the host network and are not affected. The EBS CSI driver may log that it cannot reach the
+role, later Karpenter and the Load Balancer Controller, which also get the region and the VPC id as settings); Cilium and the Gateway run in the host network and are not affected. The EBS CSI driver may log that it cannot reach the
 metadata service and falls back to the Kubernetes API for the node's zone and instance ID; it still works. The root volume is encrypted
 (gp3, the account's default EBS key).
+
+**Not verified before the first deploy** (INFRA-PLAN P2-17 checks them):
+
+1. The EKS managed node group API may refuse a label or taint key under `kubernetes.io/` (reports say it rejects "reserved prefixes";
+   `node-restriction.kubernetes.io/` itself is not confirmed), and a kubelet cannot set such a label on its own node. If the node group
+   creation fails with an invalid-parameter error naming the label or the taint, this is the cause.
+2. That the Cilium startup taint, set through the node group, is removed by the agent and not put back by EKS.
+3. That the EBS CSI add-on accepts the `controller` and `node` settings above (its schema: `aws eks describe-addon-configuration`).
 
 Pod limit: the AWS AMI derives it from the instance's network interfaces (58 on `m5.xlarge`). It is not needed for Cilium's overlay;
 raise it with a kubelet setting if the cluster ever runs out of pod slots.

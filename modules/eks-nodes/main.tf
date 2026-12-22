@@ -1,13 +1,54 @@
-# The worker nodes and the add-ons that need them. This module is applied after Cilium (see modules/eks-cluster).
+# The worker nodes (one managed node group per pool) and the add-ons that need them. This module is applied after Cilium (see modules/eks-cluster).
 
 data "aws_partition" "current" {}
 
-# --- Managed node group ------------------------------------------------------------------------------------------------------
+# --- Pools and their labels ---------------------------------------------------------------------------------------------------
+# One managed node group per pool (prod, nonprod, platform), INFRA-PLAN 5.2 and I-27. Every node carries
+#   - the label node-restriction.kubernetes.io/pool=<pool>: what workloads select on (a kubelet cannot change a label under that prefix),
+#   - the label platform.demo/pool=<pool>: a readable copy for people and dashboards,
+#   - the taint node-restriction.kubernetes.io/pool=<pool>:NoSchedule: a label alone does not keep other pods away. Kyverno (Helm
+#     repository) puts the matching nodeSelector and toleration on every tenant pod and rejects any other toleration.
+# Karpenter's extra nodes get the same labels and taint from their NodePools.
+locals {
+  pool_label_key          = "node-restriction.kubernetes.io/pool"
+  pool_readable_label_key = "platform.demo/pool"
+  cilium_startup_taint    = "node.cilium.io/agent-not-ready"
+
+  # CoreDNS and the EBS CSI controller run on the platform pool, so they need its selector and toleration.
+  platform_selector   = { (local.pool_label_key) = "platform" }
+  platform_toleration = [{ key = local.pool_label_key, operator = "Equal", value = "platform", effect = "NoSchedule" }]
+}
+
+# A security group per pool (INFRA-PLAN MT-9). It has no rules of its own: the nodes keep the cluster's node security group (nodes
+# allow each other, the control plane and the ALB reach them), and this one only says "this node is in pool X". The databases and the
+# caches admit the pool's group, so prod's RDS and Redis only answer prod nodes. Karpenter's nodes of a pool get the same group
+# (EC2NodeClass selects it by the tag platform.demo/pool).
+resource "aws_security_group" "pool" {
+  #checkov:skip=CKV2_AWS_5:Attached to the nodes through the managed node group's launch template (vpc_security_group_ids of module.node_group), which Checkov cannot follow into the community module.
+  for_each = var.node_pools
+
+  name_prefix = "${var.cluster_name}-pool-${each.key}-"
+  description = "Nodes of the ${each.key} pool (identity only, no rules)"
+  vpc_id      = var.vpc_id
+
+  tags = merge(var.tags, {
+    Name                            = "${var.cluster_name}-pool-${each.key}"
+    (local.pool_readable_label_key) = each.key
+  })
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+# --- Managed node groups -----------------------------------------------------------------------------------------------------
 module "node_group" {
   source  = "terraform-aws-modules/eks/aws//modules/eks-managed-node-group"
   version = "21.29.0"
 
-  name               = "workers"
+  for_each = var.node_pools
+
+  name               = each.key
   cluster_name       = var.cluster_name
   kubernetes_version = var.kubernetes_version
 
@@ -15,20 +56,20 @@ module "node_group" {
   cluster_auth_base64  = var.cluster_certificate_authority_data
   cluster_service_cidr = var.cluster_service_cidr
 
-  # One group over all private subnets = one Auto Scaling group across the zones. The ALB module attaches its target group to it.
-  subnet_ids = var.subnet_ids
+  # The pool's subnets (zones). A group balances itself over them: check the layout after the first deploy (INFRA-PLAN 5.2, I-14).
+  subnet_ids = each.value.subnet_ids
 
-  # The nodes use the cluster's node security group; the group makes none of its own.
+  # The nodes use the cluster's node security group and the pool's own; the group makes none of its own.
   create_security_group  = false
-  vpc_security_group_ids = [var.node_security_group_id]
+  vpc_security_group_ids = [var.node_security_group_id, aws_security_group.pool[each.key].id]
 
   ami_type       = "AL2023_x86_64_STANDARD"
   capacity_type  = var.capacity_type
-  instance_types = var.instance_types
+  instance_types = each.value.instance_types
 
-  min_size     = var.min_size
-  max_size     = var.max_size
-  desired_size = var.desired_size
+  min_size     = each.value.size
+  max_size     = each.value.size + 2
+  desired_size = each.value.size
 
   block_device_mappings = {
     xvda = {
@@ -42,15 +83,36 @@ module "node_group" {
     }
   }
 
+  labels = {
+    (local.pool_label_key)          = each.key
+    (local.pool_readable_label_key) = each.key
+  }
+
+  taints = {
+    pool = {
+      key    = local.pool_label_key
+      value  = each.key
+      effect = "NO_SCHEDULE"
+    }
+    # Startup taint: Cilium's agent removes it when it is ready on the node, so no pod starts before the pod network works (the same
+    # taint is on Karpenter's nodes). NoExecute keeps out pods that do not tolerate it.
+    cilium = {
+      key    = local.cilium_startup_taint
+      value  = "true"
+      effect = "NO_EXECUTE"
+    }
+  }
+
   update_config = {
     max_unavailable = 1
   }
 
   # IMDSv2 only, and one network hop: a pod (which is one hop further away than the node's own processes) cannot reach the instance
-  # metadata service, so it cannot read the node role's credentials. Pods that need AWS use IRSA (the EBS CSI driver below and the
-  # External Secrets role); Cilium and the Gateway run in the host network and are not affected. These are also the module's defaults,
-  # written down so that nothing changes them silently. (The EBS CSI driver may log that it falls back from IMDS to the Kubernetes
-  # API for the node's zone and instance ID: it still works, see docs/architecture.md.)
+  # metadata service, so it cannot read the node role's credentials. Pods that need AWS use IRSA (the EBS CSI driver below, the
+  # External Secrets role, Karpenter, the Load Balancer Controller); Cilium and the gateways run in the host network and are not
+  # affected. Pods that need the region or the VPC id from the metadata service (the Load Balancer Controller) get them as settings
+  # (INFRA-PLAN I-04). These are also the module's defaults, written down so that nothing changes them silently. (The EBS CSI driver may
+  # log that it falls back from IMDS to the Kubernetes API for the node's zone and instance ID: it still works, see docs/architecture.md.)
   metadata_options = {
     http_endpoint               = "enabled"
     http_tokens                 = "required"
@@ -68,8 +130,10 @@ module "node_group" {
 
 # With access entries (no aws-auth ConfigMap) the node role has to be registered explicitly, or its nodes cannot join.
 resource "aws_eks_access_entry" "nodes" {
+  for_each = var.node_pools
+
   cluster_name  = var.cluster_name
-  principal_arn = module.node_group.iam_role_arn
+  principal_arn = module.node_group[each.key].iam_role_arn
   type          = "EC2_LINUX"
 }
 
@@ -77,6 +141,13 @@ resource "aws_eks_access_entry" "nodes" {
 resource "aws_eks_addon" "coredns" {
   cluster_name = var.cluster_name
   addon_name   = "coredns"
+
+  # CoreDNS runs on the platform pool (INFRA-PLAN C9): the pool's taint needs a toleration. It must not tolerate the Cilium startup
+  # taint: it cannot work before the pod network does.
+  configuration_values = jsonencode({
+    nodeSelector = local.platform_selector
+    tolerations  = local.platform_toleration
+  })
 
   resolve_conflicts_on_create = "OVERWRITE"
   resolve_conflicts_on_update = "OVERWRITE"
@@ -124,6 +195,18 @@ resource "aws_eks_addon" "ebs_csi" {
   cluster_name             = var.cluster_name
   addon_name               = "aws-ebs-csi-driver"
   service_account_role_arn = aws_iam_role.ebs_csi.arn
+
+  # The controller runs on the platform pool (INFRA-PLAN C9). The node plugin is a DaemonSet that must run on every node, whatever its
+  # taints (it mounts the volumes of every pool).
+  configuration_values = jsonencode({
+    controller = {
+      nodeSelector = local.platform_selector
+      tolerations  = local.platform_toleration
+    }
+    node = {
+      tolerateAllTaints = true
+    }
+  })
 
   # Volumes the driver creates for PersistentVolumeClaims are not Terraform resources. The driver tags every one of them with
   # ebs.csi.aws.com/cluster=true, which is how what a destroyed cluster leaves behind can be found (docs/operations.md).
