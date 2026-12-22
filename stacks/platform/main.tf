@@ -303,6 +303,10 @@ module "argocd_bootstrap" {
 
   external_secrets_service_account = var.external_secrets_service_account
   external_secrets_role_arn        = module.secrets_access.role_arns["platform"]
+  # The accounts of the environments' SecretStores (the platform's is the one above).
+  external_secrets_environment_role_arns = {
+    for account, arn in module.secrets_access.service_account_role_arns : account => arn if account != var.external_secrets_service_account
+  }
 
   load_balancer_controller_service_account = var.load_balancer_controller_service_account
   load_balancer_controller_role_arn        = module.load_balancer_controller_role.role_arn

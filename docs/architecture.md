@@ -87,8 +87,8 @@ Terraform out of the way:
 
 **Why these service accounts are created here.** An `eks.amazonaws.com/role-arn` annotation contains the AWS account id,
 which must not be in a public Git repository. The charts in Git run with `serviceAccount.create=false`:
-`external-secrets/external-secrets`, `kube-system/aws-load-balancer-controller`, `karpenter/karpenter` and the observability backends'
-(`observability_service_accounts`). The platform tenant's role in `secrets_access` trusts exactly `external-secrets/external-secrets` (`external_secrets_service_account`). The other tenants' roles trust `external-secrets/external-secrets-<env>`; those service accounts are not created yet (see [Secrets](secrets.md#one-role-per-tenant)).
+`external-secrets/external-secrets`, `kube-system/aws-load-balancer-controller`, `karpenter/karpenter`, the environments' `external-secrets/external-secrets-<env>` and the observability backends'
+(`observability_service_accounts`). The platform tenant's role in `secrets_access` trusts exactly `external-secrets/external-secrets` (`external_secrets_service_account`). The other tenants' roles trust `external-secrets/external-secrets-<env>` (see [Secrets](secrets.md#one-role-per-tenant)).
 
 **Argo CD is reached only through the Gateway.** Its Service is `ClusterIP`; there is no `LoadBalancer` and no Ingress, so Kubernetes
 creates no AWS resource. `https://argocd.platform-demo.click` works once Git has created the Gateway and the HTTPRoute (`argocd` is in

@@ -11,7 +11,7 @@
 #     stage-monitoring, prod-monitoring
 #   ServiceAccount external-secrets/external-secrets  -> apps/ (External Secrets Operator, serviceAccount.create=false)
 #   ServiceAccounts of the LB Controller, Karpenter,  -> their charts, serviceAccount.create=false
-#     observability backends
+#     observability backends, the environments' SecretStores (external-secrets-<env>)
 #   helm release argocd (minimal bootstrap values)       apps/application-argocd.yaml: Argo CD manages itself
 #   helm release argocd-root (AppProject + root app) ->  the root app syncs apps/
 #
@@ -37,9 +37,10 @@ locals {
       (var.load_balancer_controller_service_account) = var.load_balancer_controller_role_arn
       (var.karpenter_service_account)                = var.karpenter_role_arn
     },
+    var.external_secrets_environment_role_arns,
     merge([for stack, accounts in var.observability_service_accounts : { for a in accounts : a => var.observability_role_arns[stack] }]...),
   )
-  restricted_namespaces = sort(distinct([for a, _ in local.irsa_accounts : split("/", a)[0] if split("/", a)[0] != "kube-system"]))
+  restricted_namespaces = sort(distinct([for a, _ in local.irsa_accounts : split("/", a)[0] if !contains(["kube-system", local.external_secrets_ns], split("/", a)[0])]))
 }
 
 # --- Namespaces and the service accounts with IAM roles ----------------------------------------------------------------------------

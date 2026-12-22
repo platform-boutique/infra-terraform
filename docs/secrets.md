@@ -6,10 +6,12 @@ What a person has to type once, and where it lives so that a rebuilt cluster doe
 |---|---|---|
 | `/platform-demo/github-oauth/client-id` | Client ID of the GitHub OAuth App | Dex (GitHub sign-in) |
 | `/platform-demo/github-oauth/client-secret` | Client secret of that OAuth App | Dex |
+| `/platform-demo/sso/argocd-client-secret`, `/platform-demo/sso/backstage-client-secret` | Random strings (`openssl rand -base64 32`) | Dex, shared with Argo CD and Backstage |
+| `/platform-demo/backstage/auth-session-secret` | A random string | Backstage (sign-in session) |
 | `/platform-demo/github/token` | A GitHub token that can read the organisation's repositories | Backstage (catalog discovery, releases view) |
 | `/platform-demo/dockerhub/username`, `/platform-demo/dockerhub/token` | A read-only Docker Hub token | Kyverno (image signature verification), optional |
 
-Everything else (the random client secrets between Dex, Argo CD, Backstage and Grafana, the session secret) is generated, not typed. The
+The random strings are typed too, once. The
 database password is generated too, by RDS, and never passes through Terraform or the repositories ([the database](#the-database) below).
 
 ## Why by hand and not with Terraform
@@ -32,19 +34,19 @@ in Parameter Store (and to decrypt through Systems Manager):
 | Tenant | Reads | Trusted service account |
 |---|---|---|
 | `dev`, `stage`, `prod` | `/platform-demo/<env>/*` | `external-secrets/external-secrets-<env>` |
-| `platform` | the paths in `platform_parameter_paths` (`github-oauth`, `github`, `dockerhub`, `rds/backstage` under `/platform-demo/`), and the RDS secret of Backstage | `external-secrets/external-secrets` |
+| `platform` | the paths in `platform_parameter_paths` (`github-oauth`, `github`, `dockerhub`, `rds/backstage`, `sso`, `backstage` under `/platform-demo/`), and the RDS secret of Backstage | `external-secrets/external-secrets` |
 
 A SecretStore of a tenant uses its tenant's service account, so a namespace that uses another tenant's store reads nothing of it (the
 rule "a namespace uses only its tenant's store" is Kyverno's, in the Helm repository). The prefix and the environments are
 `secrets_parameter_prefix` and `secret_environments` in `platform.auto.tfvars`; the roles' ARNs are `terraform output external_secrets_role_arns`.
 
-The External Secrets Operator is installed through GitOps, but the **platform service account is created by Terraform**
-(`modules/argocd-bootstrap`): `external-secrets/external-secrets`, annotated with the platform role (`terraform output external_secrets_role_arn`).
+The External Secrets Operator is installed through GitOps, but the **service accounts are created by Terraform**
+(`modules/argocd-bootstrap`): `external-secrets/external-secrets`, annotated with the platform role (`terraform output external_secrets_role_arn`),
+and `external-secrets/external-secrets-<env>` for dev, stage and prod, each with its tenant's role.
 The role's ARN contains the AWS account id, which a public Git repository must never hold, so the operator's chart in Git runs with
 `serviceAccount.create=false` and `serviceAccount.name=external-secrets`, in the namespace `external-secrets` (which Terraform also creates, with
 Pod Security `baseline`). The operator turns the parameters into the Kubernetes Secrets the charts expect (`sso/dex-secrets`,
-`backstage/backstage-secrets`). The service accounts of dev, stage and prod do not exist yet: they need the same annotation with their
-role's ARN.
+`backstage/backstage-secrets`).
 
 The GitHub OAuth App's callback URL is the HTTPS address Dex is served on: **`https://dex.platform-demo.click/callback`** (see [the ALB and the Gateway](alb-and-gateway.md)).
 

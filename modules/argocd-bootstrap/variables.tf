@@ -72,3 +72,8 @@ variable "observability_role_arns" {
   description = "ARN of each observability stack's S3 role, by stack: what its service accounts are annotated with."
   type        = map(string)
 }
+
+variable "external_secrets_environment_role_arns" {
+  description = "Service account (namespace/name) => IAM role ARN of the environments' SecretStores. Terraform creates the accounts in the External Secrets namespace."
+  type        = map(string)
+}
