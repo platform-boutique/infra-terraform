@@ -102,3 +102,12 @@ platform_parameter_paths = ["github-oauth", "github", "dockerhub", "rds/backstag
 
 # email-service sends through SES in prod only (namespace <env>-<app>, the chart's service account is named after the service).
 email_service_account = "prod-email-service/email-service"
+
+# Observability (INFRA-PLAN OB-8, OB-10). The buckets are in stacks/foundation (same list there). One S3 role per stack; the service
+# accounts are the backends' (namespace <stack>-monitoring) and Grafana's, to be matched by the charts in the Helm repository.
+observability_backends = ["mimir-blocks", "mimir-ruler", "mimir-alertmanager", "loki", "tempo", "pyroscope"]
+observability_service_accounts = {
+  stage = ["stage-monitoring/mimir", "stage-monitoring/loki", "stage-monitoring/tempo", "stage-monitoring/pyroscope"]
+  prod  = ["prod-monitoring/mimir", "prod-monitoring/loki", "prod-monitoring/tempo", "prod-monitoring/pyroscope"]
+}
+grafana_service_account = "monitoring/grafana"

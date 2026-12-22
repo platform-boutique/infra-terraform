@@ -7,7 +7,7 @@ Three Terraform projects with separate state, split by how long their contents l
 | Stack | Contains | Lives | Applied by |
 |---|---|---|---|
 | `stacks/bootstrap` | state bucket and its KMS key, GitHub OIDC provider, the plan and apply roles | forever | a person, with `scripts/bootstrap.sh` (the pipeline's own roles live here) |
-| `stacks/foundation` | the ACM certificate for the domain, the SES domain identity with DKIM | forever | the Foundation workflow |
+| `stacks/foundation` | the ACM certificate for the domain, the SES domain identity with DKIM, the S3 buckets of the observability stacks | forever | the Foundation workflow |
 | `stacks/platform` | network, EKS, Cilium, nodes, the gp3 StorageClass, Argo CD (bootstrap), ALB, DNS records, the database, the External Secrets role | hours, then destroyed | the Deploy and Destroy workflows |
 
 A destroy of the platform therefore cannot touch the certificate, the hosted zone, the state or the roles. Every value of the
@@ -140,6 +140,22 @@ None of this could be tested without building the cluster.
    checks is untested here; the first Deploy proves it.
 3. **Operator placement.** The operator hands out the pod CIDRs, so it must start on a platform node before the other nodes are ready; it
    tolerates the not-ready taints for that reason.
+
+## Observability storage
+
+Stage and prod each get their own observability stack (INFRA-PLAN OB-8). Their data is in S3 and survives a destroy of the platform:
+
+- **Buckets** (`stacks/foundation`, `modules/observability-buckets`): one per stack and backend, `platform-demo-obs-<stack>-<backend>-<account id>`
+  for the backends `mimir-blocks`, `mimir-ruler`, `mimir-alertmanager`, `loki`, `tempo` and `pyroscope` (12 buckets). Encrypted (SSE-S3),
+  all public access blocked, TLS only, no versioning. Objects expire after **14 days** (`observability_expiry_days`): the backends keep 7 days
+  themselves, the bucket rule is the safety net while the cluster is off.
+- **Roles** (`stacks/platform`): one IAM role per stack, `<cluster>-observability-<stack>`, that read and write only that stack's buckets. They
+  live in the platform stack because they trust the cluster's OIDC provider, which is new on every build. The service accounts they trust are
+  `observability_service_accounts` in `platform.auto.tfvars` (the backends in `<stack>-monitoring`); the charts must use the same names.
+- **Grafana** has its own read-only role, `<cluster>-grafana-cloudwatch`, for the CloudWatch data source: metrics and alarms, and log queries on the
+  cluster's control plane logs and the databases' logs only. Its service account is `grafana_service_account` (`monitoring/grafana`).
+
+The bucket names are built by the same rule in both stacks; if the rule changes, change it in `modules/observability-buckets` and in `stacks/platform/main.tf`.
 
 ## Nodes
 

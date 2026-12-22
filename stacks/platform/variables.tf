@@ -233,3 +233,21 @@ variable "email_service_account" {
   description = "namespace/name of email-service's service account in prod: the only account that may assume the SES sending role."
   type        = string
 }
+
+# ==================================================================================================================================
+# Observability
+# ==================================================================================================================================
+variable "observability_service_accounts" {
+  description = "Per observability stack (stage, prod): the service accounts (namespace/name) of its backends, which share the stack's S3 role."
+  type        = map(list(string))
+}
+
+variable "observability_backends" {
+  description = "Buckets of each stack (the same list as stacks/foundation's observability_backends): the stack's role may use exactly these."
+  type        = list(string)
+}
+
+variable "grafana_service_account" {
+  description = "namespace/name of Grafana's service account: the only one that may assume the read-only CloudWatch role."
+  type        = string
+}

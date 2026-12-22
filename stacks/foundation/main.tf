@@ -27,3 +27,14 @@ module "ses" {
   domain_name = var.domain_name
   zone_id     = data.aws_route53_zone.this.zone_id
 }
+
+# The S3 buckets of the observability stacks (stage and prod), per backend: they keep the data across destroys of the platform. The
+# roles that use them are in stacks/platform.
+module "observability_buckets" {
+  source = "../../modules/observability-buckets"
+
+  name        = var.name
+  stacks      = var.observability_stacks
+  backends    = var.observability_backends
+  expiry_days = var.observability_expiry_days
+}

@@ -291,3 +291,108 @@ module "email_service_role" {
   policy_json       = data.aws_iam_policy_document.email_ses.json
   tags              = local.tags
 }
+
+# ==================================================================================================================================
+# Observability: S3 access per stack, and Grafana's read-only CloudWatch access
+# ==================================================================================================================================
+# The buckets are in stacks/foundation (they keep the data across destroys); the roles are here because they trust this cluster's OIDC
+# provider, which is new on every build. One role per stack (stage, prod), for the pods of its backends: only its own buckets, built with
+# the rule of modules/observability-buckets (<name>-obs-<stack>-<backend>-<account id>).
+locals {
+  observability_bucket_arns = {
+    for stack in keys(var.observability_service_accounts) : stack => [
+      for backend in var.observability_backends :
+      "arn:${data.aws_partition.current.partition}:s3:::${var.name}-obs-${stack}-${backend}-${data.aws_caller_identity.current.account_id}"
+    ]
+  }
+}
+
+data "aws_iam_policy_document" "observability_s3" {
+  for_each = local.observability_bucket_arns
+
+  statement {
+    sid       = "ListOwnBuckets"
+    actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
+    resources = each.value
+  }
+
+  statement {
+    sid = "ReadWriteOwnObjects"
+    actions = [
+      "s3:GetObject",
+      "s3:PutObject",
+      "s3:DeleteObject",
+      "s3:AbortMultipartUpload",
+      "s3:ListMultipartUploadParts",
+    ]
+    resources = [for arn in each.value : "${arn}/*"]
+  }
+}
+
+module "observability_role" {
+  source   = "../../modules/irsa-role"
+  for_each = var.observability_service_accounts
+
+  name              = "${module.eks_cluster.name}-observability-${each.key}"
+  description       = "Observability backends of the ${each.key} stack: read and write its own S3 buckets only"
+  oidc_provider_arn = module.eks_cluster.oidc_provider_arn
+  oidc_provider     = module.eks_cluster.oidc_provider
+  service_accounts  = each.value
+  policy_name       = "own-s3-buckets"
+  policy_json       = data.aws_iam_policy_document.observability_s3[each.key].json
+  tags              = local.tags
+}
+
+# Grafana reads CloudWatch (control plane logs, RDS, ElastiCache, ALB and NAT metrics): read-only. The actions are the ones Grafana's
+# CloudWatch data source documents; log queries are limited to the cluster's and the databases' log groups.
+data "aws_iam_policy_document" "grafana_cloudwatch" {
+  #checkov:skip=CKV_AWS_356:Metrics, log group listing and tag lookups cannot be limited to a resource; every action here is read-only.
+  #checkov:skip=CKV_AWS_111:Read-only actions only; nothing here writes.
+  statement {
+    sid = "ReadMetricsAndAlarms"
+    actions = [
+      "cloudwatch:DescribeAlarmsForMetric",
+      "cloudwatch:DescribeAlarmHistory",
+      "cloudwatch:DescribeAlarms",
+      "cloudwatch:ListMetrics",
+      "cloudwatch:GetMetricData",
+      "cloudwatch:GetMetricStatistics",
+      "cloudwatch:GetInsightRuleReport",
+    ]
+    resources = ["*"]
+  }
+
+  statement {
+    sid       = "FindLogGroups"
+    actions   = ["logs:DescribeLogGroups", "logs:DescribeLogStreams", "logs:GetLogGroupFields", "logs:GetQueryResults", "logs:StopQuery"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid     = "QueryClusterAndDatabaseLogs"
+    actions = ["logs:StartQuery", "logs:GetLogEvents", "logs:FilterLogEvents"]
+    resources = [
+      "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/eks/${module.eks_cluster.name}/*",
+      "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/rds/*",
+    ]
+  }
+
+  statement {
+    sid       = "ResolveNamesAndTags"
+    actions   = ["ec2:DescribeTags", "ec2:DescribeInstances", "ec2:DescribeRegions", "tag:GetResources"]
+    resources = ["*"]
+  }
+}
+
+module "grafana_cloudwatch_role" {
+  source = "../../modules/irsa-role"
+
+  name              = "${module.eks_cluster.name}-grafana-cloudwatch"
+  description       = "Grafana: read-only access to CloudWatch metrics and the cluster's and databases' logs"
+  oidc_provider_arn = module.eks_cluster.oidc_provider_arn
+  oidc_provider     = module.eks_cluster.oidc_provider
+  service_accounts  = [var.grafana_service_account]
+  policy_name       = "read-cloudwatch"
+  policy_json       = data.aws_iam_policy_document.grafana_cloudwatch.json
+  tags              = local.tags
+}

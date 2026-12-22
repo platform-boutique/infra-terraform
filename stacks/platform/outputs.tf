@@ -158,3 +158,13 @@ output "external_secrets_service_account" {
 }
 
 # ---- END section ------------------------------------------------------------------------------------------------------------------
+
+output "observability_role_arns" {
+  description = "IAM role of each observability stack (stage, prod), for the annotation eks.amazonaws.com/role-arn on its backends' service accounts."
+  value       = { for k, m in module.observability_role : k => m.role_arn }
+}
+
+output "grafana_cloudwatch_role_arn" {
+  description = "Read-only CloudWatch role for Grafana's service account (annotation eks.amazonaws.com/role-arn)."
+  value       = module.grafana_cloudwatch_role.role_arn
+}
