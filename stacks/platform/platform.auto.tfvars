@@ -57,6 +57,9 @@ node_disk_size_gib = 50
 # Karpenter's controller service account (the Helm chart in Git uses it; the IAM role trusts only this one).
 karpenter_service_account = "karpenter/karpenter"
 
+# The same for the AWS Load Balancer Controller. Terraform creates both service accounts (the charts do not).
+load_balancer_controller_service_account = "kube-system/aws-load-balancer-controller"
+
 # The ALB forwards to the fixed node port of an Istio gateway (plain HTTP: TLS ends at the ALB). prod serves the prod shop, other
 # serves every other host. Target groups are named <name>-gw-<gateway>: the Helm repository finds them by that name.
 gateways = {

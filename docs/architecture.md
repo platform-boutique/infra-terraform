@@ -38,7 +38,7 @@ The community EKS module cannot create the cluster, Cilium and the nodes in one 
 3. **`eks-nodes`**: the three Spot node groups (one per pool), CoreDNS and the EBS CSI driver (both need nodes).
    Beside it, **`karpenter`** creates the AWS side of Karpenter (see [Karpenter](#karpenter-the-aws-side)).
 4. **`storage-class`**: the default `gp3` StorageClass, after the EBS CSI driver.
-5. **`argocd-bootstrap`**: Argo CD, the root Application, two namespaces and the External Secrets service account. Then Git takes over.
+5. **`argocd-bootstrap`**: Argo CD, the root Application, three namespaces and the service accounts that carry an IAM role. Then Git takes over.
 
 ## How a cluster is bootstrapped, and where Terraform stops
 
@@ -50,8 +50,8 @@ network -> eks-cluster (control plane, access entries)
         -> eks-nodes (Spot nodes Ready, CoreDNS, EBS CSI)
         -> storage-class (gp3 default, gp2 demoted)
         -> argocd-bootstrap
-             namespaces argocd, external-secrets
-             ServiceAccount external-secrets/external-secrets (+ IAM role annotation)
+             namespaces argocd, external-secrets, karpenter
+             ServiceAccounts with IAM role annotations: External Secrets, LB Controller, Karpenter
              helm release "argocd"       minimal values, bootstrap only
              helm release "argocd-root"  AppProject platform-admin + Application platform-root ---> platform-root syncs gitops/apps
         -> alb, dns (independent of the above)                                                          |
@@ -80,14 +80,14 @@ Terraform out of the way:
   up- or downgrade.
 - The AppProject `platform-admin` exists twice on purpose: Terraform's copy lets the root Application start, the copy in Git
   (`appproject-platform-admin.yaml`) is the reviewed one. Keep them identical.
-- The namespaces `argocd` and `external-secrets` and the service account are Terraform's; the `CreateNamespace` /
+- The namespaces `argocd`, `external-secrets` and `karpenter` and those service accounts are Terraform's; the `CreateNamespace` /
   `managedNamespaceMetadata` of Argo CD's Applications set the same labels.
 - On destroy `scripts/destroy-prepare.sh` removes the Applications first (without letting Argo CD prune itself), then Terraform
   uninstalls both releases.
 
-**Why the External Secrets service account is created here.** Its `eks.amazonaws.com/role-arn` annotation contains the AWS account id,
-which must not be in a public Git repository. The operator's chart in Git runs with `serviceAccount.create=false` and
-`name=external-secrets`; the platform tenant's role in `secrets_access` trusts exactly `external-secrets/external-secrets` (`external_secrets_service_account`). The other tenants' roles trust `external-secrets/external-secrets-<env>`; those service accounts are not created yet (see [Secrets](secrets.md#one-role-per-tenant)).
+**Why these service accounts are created here.** An `eks.amazonaws.com/role-arn` annotation contains the AWS account id,
+which must not be in a public Git repository. The charts in Git run with `serviceAccount.create=false`:
+`external-secrets/external-secrets`, `kube-system/aws-load-balancer-controller` and `karpenter/karpenter`. The platform tenant's role in `secrets_access` trusts exactly `external-secrets/external-secrets` (`external_secrets_service_account`). The other tenants' roles trust `external-secrets/external-secrets-<env>`; those service accounts are not created yet (see [Secrets](secrets.md#one-role-per-tenant)).
 
 **Argo CD is reached only through the Gateway.** Its Service is `ClusterIP`; there is no `LoadBalancer` and no Ingress, so Kubernetes
 creates no AWS resource. `https://argocd.platform-demo.click` works once Git has created the Gateway and the HTTPRoute (`argocd` is in

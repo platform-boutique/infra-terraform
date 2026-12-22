@@ -188,7 +188,7 @@ module "load_balancer_controller_role" {
   description       = "AWS Load Balancer Controller: registers nodes in the gateways' target groups"
   oidc_provider_arn = module.eks_cluster.oidc_provider_arn
   oidc_provider     = module.eks_cluster.oidc_provider
-  service_accounts  = ["kube-system/aws-load-balancer-controller"]
+  service_accounts  = [var.load_balancer_controller_service_account]
   policy_name       = "register-targets"
   policy_json       = data.aws_iam_policy_document.load_balancer_controller.json
   tags              = local.tags
@@ -288,7 +288,7 @@ module "storage_class" {
   depends_on = [module.eks_nodes]
 }
 
-# 8. Argo CD, the root Application, the namespaces and the External Secrets service account. The last thing Terraform puts in the
+# 8. Argo CD, the root Application, the namespaces and the service accounts with IAM roles. The last thing Terraform puts in the
 #    cluster: from here Git (platform-demo-helm, gitops/) deploys everything else and Argo CD manages itself.
 module "argocd_bootstrap" {
   source = "../../modules/argocd-bootstrap"
@@ -303,6 +303,11 @@ module "argocd_bootstrap" {
 
   external_secrets_service_account = var.external_secrets_service_account
   external_secrets_role_arn        = module.secrets_access.role_arns["platform"]
+
+  load_balancer_controller_service_account = var.load_balancer_controller_service_account
+  load_balancer_controller_role_arn        = module.load_balancer_controller_role.role_arn
+  karpenter_service_account                = module.karpenter.service_account
+  karpenter_role_arn                       = module.karpenter.controller_role_arn
 
   # Nodes Ready, Cilium running, CoreDNS and the EBS CSI driver installed, the default StorageClass in place.
   depends_on = [module.cilium, module.eks_nodes, module.storage_class]

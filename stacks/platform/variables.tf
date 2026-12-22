@@ -119,6 +119,11 @@ variable "karpenter_service_account" {
   type        = string
 }
 
+variable "load_balancer_controller_service_account" {
+  description = "namespace/name of the AWS Load Balancer Controller's service account (the release in the Helm repository uses it)."
+  type        = string
+}
+
 variable "gateways" {
   description = "The Istio gateways behind the ALB, by name. node_port: the fixed NodePort of the gateway's Service. hosts: the host names (below domain_name) routed to it; the one gateway with none gets everything else. Keep names, ports and hosts equal to platform-gateway in the Helm repository."
   type = map(object({

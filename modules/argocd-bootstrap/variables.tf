@@ -42,3 +42,23 @@ variable "external_secrets_role_arn" {
   description = "ARN of the IAM role (modules/secrets-access) the service account is annotated with. Never committed to Git: the account id is in it."
   type        = string
 }
+
+variable "load_balancer_controller_service_account" {
+  description = "namespace/name of the AWS Load Balancer Controller's service account. Terraform creates it with the IAM role annotation; the chart in Git must use it with serviceAccount.create=false."
+  type        = string
+}
+
+variable "load_balancer_controller_role_arn" {
+  description = "ARN of the IAM role (stacks/platform) that service account is annotated with. Never committed to Git: the account id is in it."
+  type        = string
+}
+
+variable "karpenter_service_account" {
+  description = "namespace/name of the Karpenter controller's service account. Terraform creates it with the IAM role annotation; the chart in Git must use it with serviceAccount.create=false."
+  type        = string
+}
+
+variable "karpenter_role_arn" {
+  description = "ARN of the IAM role (modules/karpenter) that service account is annotated with. Never committed to Git: the account id is in it."
+  type        = string
+}

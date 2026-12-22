@@ -14,7 +14,7 @@ output "urls" {
 }
 
 output "load_balancer_controller_role_arn" {
-  description = "IAM role of the AWS Load Balancer Controller: the eks.amazonaws.com/role-arn annotation of kube-system/aws-load-balancer-controller."
+  description = "IAM role of the AWS Load Balancer Controller: the eks.amazonaws.com/role-arn annotation of its service account."
   value       = module.load_balancer_controller_role.role_arn
 }
 

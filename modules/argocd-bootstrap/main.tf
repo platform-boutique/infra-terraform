@@ -7,8 +7,9 @@
 #
 #   Terraform (this module)                              Git (platform-demo-helm, gitops/)
 #   -----------------------                              ---------------------------------
-#   namespaces argocd, external-secrets                  apps/: projects, ApplicationSets, Kyverno, policies ...
+#   namespaces argocd, external-secrets, karpenter       apps/: projects, ApplicationSets, Kyverno, policies ...
 #   ServiceAccount external-secrets/external-secrets  -> apps/ (External Secrets Operator, serviceAccount.create=false)
+#   ServiceAccounts of the LB Controller and Karpenter -> layers/platform (their charts, serviceAccount.create=false)
 #   helm release argocd (minimal bootstrap values)       apps/application-argocd.yaml: Argo CD manages itself
 #   helm release argocd-root (AppProject + root app) ->  the root app syncs apps/
 #
@@ -27,13 +28,25 @@ locals {
   argocd_release_name      = "argocd"
   external_secrets_ns      = split("/", var.external_secrets_service_account)[0]
   external_secrets_account = split("/", var.external_secrets_service_account)[1]
+
+  # namespace, name and IAM role of the other service accounts created here.
+  irsa_accounts = {
+    for key, a in {
+      loadBalancerController = { account = var.load_balancer_controller_service_account, role_arn = var.load_balancer_controller_role_arn }
+      karpenter              = { account = var.karpenter_service_account, role_arn = var.karpenter_role_arn }
+      } : key => {
+      namespace      = split("/", a.account)[0]
+      serviceAccount = split("/", a.account)[1]
+      roleArn        = a.role_arn
+    }
+  }
 }
 
-# --- Namespaces and the External Secrets service account ----------------------------------------------------------------------------
+# --- Namespaces and the service accounts with IAM roles ----------------------------------------------------------------------------
 # Created here and not by Argo CD for two reasons:
-#  - the service account carries the IAM role's ARN (eks.amazonaws.com/role-arn), which contains the AWS account id and is only known to
-#    Terraform. Git is public and never holds it: the External Secrets chart in Git runs with serviceAccount.create=false and
-#    name=external-secrets and simply uses this account,
+#  - a service account carries its IAM role's ARN (eks.amazonaws.com/role-arn), which contains the AWS account id and is only known to
+#    Terraform. Git is public and never holds it: the External Secrets, Load Balancer Controller and Karpenter charts in Git run with
+#    serviceAccount.create=false and simply use these accounts,
 #  - the Pod Security labels are in place before the first pod is created.
 # The Argo CD Applications may still use CreateNamespace/managedNamespaceMetadata on these namespaces: the labels are identical.
 # Released in kube-system (a namespace that Helm does not manage), so that uninstalling the release can delete the namespaces it created.
@@ -46,7 +59,7 @@ resource "helm_release" "prerequisites" {
   wait    = false
   timeout = 120
 
-  values = [yamlencode({
+  values = [yamlencode(merge({
     argocd = {
       namespace = local.argocd_namespace
     }
@@ -55,7 +68,7 @@ resource "helm_release" "prerequisites" {
       serviceAccount = local.external_secrets_account
       roleArn        = var.external_secrets_role_arn
     }
-  })]
+  }, local.irsa_accounts))]
 }
 
 # --- Argo CD, bootstrap only --------------------------------------------------------------------------------------------------------

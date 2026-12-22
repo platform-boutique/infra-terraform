@@ -25,3 +25,23 @@ metadata:
   namespace: {{ .Values.externalSecrets.namespace }}
   annotations:
     eks.amazonaws.com/role-arn: {{ required "externalSecrets.roleArn is required" .Values.externalSecrets.roleArn | quote }}
+---
+# Karpenter's namespace and the accounts of the Load Balancer Controller and Karpenter, for the same reason: their role ARNs hold the
+# account id. The charts in Git run with serviceAccount.create=false. The namespace's labels are those of cluster-bootstrap.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ required "karpenter.namespace is required" .Values.karpenter.namespace }}
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+{{- range list .Values.loadBalancerController .Values.karpenter }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ required "serviceAccount is required" .serviceAccount }}
+  namespace: {{ required "namespace is required" .namespace }}
+  annotations:
+    eks.amazonaws.com/role-arn: {{ required "roleArn is required" .roleArn | quote }}
+{{- end }}
