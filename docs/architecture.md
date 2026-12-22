@@ -161,8 +161,8 @@ None of this could be tested without building the cluster.
 
 ## Nodes
 
-Three managed node groups, one per pool (INFRA-PLAN 5.2), Amazon Linux 2023, **Spot** (every node), a 100 GiB gp3 encrypted root volume each
-(the size is an open question, see the plan's I-06). Instance types of each pool are in several families (m6i, m6a, m5, m5a, m7i, m7a) of the
+Three managed node groups, one per pool (INFRA-PLAN 5.2), Amazon Linux 2023, **Spot** (every node), a 50 GiB gp3 encrypted root volume each
+(INFRA-PLAN I-06: smaller than the old 100 GiB; persistent data lives on PVCs). Instance types of each pool are in several families (m6i, m6a, m5, m5a, m7i, m7a) of the
 same size, so Spot takes whichever is cheapest and available. Session Manager (no SSH) gives a shell. A Spot interruption replaces the node
 in the same group; Karpenter (installed through Git) only adds capacity beyond these fixed nodes.
 
@@ -176,9 +176,9 @@ A group spreads its nodes over its subnets but does not guarantee one node per z
 
 **Pool labels, taints and security groups.** Every node of a pool has
 
-- the label `node-restriction.kubernetes.io/pool=<pool>`, which workloads select on (a kubelet cannot set or change labels under that prefix),
-- the label `platform.demo/pool=<pool>`, a readable copy,
-- the taint `node-restriction.kubernetes.io/pool=<pool>:NoSchedule`, because a label alone does not keep other pods away; Kyverno adds the
+- the label `platform.demo/pool=<pool>`, which workloads select on (the only pool key: the managed node group API may reject keys under
+  `kubernetes.io/`, so `node-restriction.kubernetes.io/pool` is not used),
+- the taint `platform.demo/pool=<pool>:NoSchedule`, because a label alone does not keep other pods away; Kyverno adds the
   matching `nodeSelector` and toleration from the namespace and rejects other tolerations,
 - the startup taint `node.cilium.io/agent-not-ready=true:NoExecute`, which the Cilium agent removes when it is ready, so no pod starts
   before the pod network works. (No startup taint exists for the Istio CNI node agent that this plan knows of: INFRA-PLAN I-13 accepts
@@ -198,11 +198,8 @@ metadata service and falls back to the Kubernetes API for the node's zone and in
 
 **Not verified before the first deploy** (INFRA-PLAN P2-17 checks them):
 
-1. The EKS managed node group API may refuse a label or taint key under `kubernetes.io/` (reports say it rejects "reserved prefixes";
-   `node-restriction.kubernetes.io/` itself is not confirmed), and a kubelet cannot set such a label on its own node. If the node group
-   creation fails with an invalid-parameter error naming the label or the taint, this is the cause.
-2. That the Cilium startup taint, set through the node group, is removed by the agent and not put back by EKS.
-3. That the EBS CSI add-on accepts the `controller` and `node` settings above (its schema: `aws eks describe-addon-configuration`).
+1. That the Cilium startup taint, set through the node group, is removed by the agent and not put back by EKS.
+2. That the EBS CSI add-on accepts the `controller` and `node` settings above (its schema: `aws eks describe-addon-configuration`).
 
 Pod limit: the AWS AMI derives it from the instance's network interfaces (58 on `m5.xlarge`). It is not needed for Cilium's overlay;
 raise it with a kubelet setting if the cluster ever runs out of pod slots.

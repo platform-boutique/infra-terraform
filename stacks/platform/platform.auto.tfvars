@@ -51,8 +51,8 @@ node_pools = {
   }
 }
 node_capacity_type = "SPOT"
-# 100 GiB is the size of the single group before the pools; INFRA-PLAN I-06 wants smaller disks but names no size (open question).
-node_disk_size_gib = 100
+# Smaller disks (INFRA-PLAN I-06, owner decision 2026-12-22: 50 GiB): volumes live on PVCs, the node disk only holds image layers.
+node_disk_size_gib = 50
 
 # Karpenter's controller service account (the Helm chart in Git uses it; the IAM role trusts only this one).
 karpenter_service_account = "karpenter/karpenter"

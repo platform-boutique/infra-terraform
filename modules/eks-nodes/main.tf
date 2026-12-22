@@ -3,16 +3,15 @@
 data "aws_partition" "current" {}
 
 # --- Pools and their labels ---------------------------------------------------------------------------------------------------
-# One managed node group per pool (prod, nonprod, platform), INFRA-PLAN 5.2 and I-27. Every node carries
-#   - the label node-restriction.kubernetes.io/pool=<pool>: what workloads select on (a kubelet cannot change a label under that prefix),
-#   - the label platform.demo/pool=<pool>: a readable copy for people and dashboards,
-#   - the taint node-restriction.kubernetes.io/pool=<pool>:NoSchedule: a label alone does not keep other pods away. Kyverno (Helm
-#     repository) puts the matching nodeSelector and toleration on every tenant pod and rejects any other toleration.
-# Karpenter's extra nodes get the same labels and taint from their NodePools.
+# One managed node group per pool (prod, nonprod, platform), INFRA-PLAN 5.2. The one pool key is platform.demo/pool (the owner dropped
+# node-restriction.kubernetes.io/pool: the EKS managed node group API may reject keys under kubernetes.io/). Every node carries
+#   - the label platform.demo/pool=<pool>: what workloads select on,
+#   - the taint platform.demo/pool=<pool>:NoSchedule: a label alone does not keep other pods away. Kyverno (Helm repository) puts the
+#     matching nodeSelector and toleration on every tenant pod and rejects any other toleration.
+# Karpenter's extra nodes get the same label and taint from their NodePools.
 locals {
-  pool_label_key          = "node-restriction.kubernetes.io/pool"
-  pool_readable_label_key = "platform.demo/pool"
-  cilium_startup_taint    = "node.cilium.io/agent-not-ready"
+  pool_label_key       = "platform.demo/pool"
+  cilium_startup_taint = "node.cilium.io/agent-not-ready"
 
   # CoreDNS and the EBS CSI controller run on the platform pool, so they need its selector and toleration.
   platform_selector   = { (local.pool_label_key) = "platform" }
@@ -32,8 +31,8 @@ resource "aws_security_group" "pool" {
   vpc_id      = var.vpc_id
 
   tags = merge(var.tags, {
-    Name                            = "${var.cluster_name}-pool-${each.key}"
-    (local.pool_readable_label_key) = each.key
+    Name                   = "${var.cluster_name}-pool-${each.key}"
+    (local.pool_label_key) = each.key
   })
 
   lifecycle {
@@ -84,8 +83,7 @@ module "node_group" {
   }
 
   labels = {
-    (local.pool_label_key)          = each.key
-    (local.pool_readable_label_key) = each.key
+    (local.pool_label_key) = each.key
   }
 
   taints = {
