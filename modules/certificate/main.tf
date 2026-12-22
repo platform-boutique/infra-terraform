@@ -3,7 +3,7 @@
 
 resource "aws_acm_certificate" "this" {
   domain_name               = var.domain_name
-  subject_alternative_names = ["*.${var.domain_name}"]
+  subject_alternative_names = concat(["*.${var.domain_name}"], var.additional_names)
   validation_method         = "DNS"
 
   tags = var.tags
@@ -13,7 +13,7 @@ resource "aws_acm_certificate" "this" {
   }
 }
 
-# The apex and the wildcard are validated by the same record, hence the key by domain name and allow_overwrite.
+# The apex and the first wildcard are validated by the same record, hence the key by domain name and allow_overwrite.
 resource "aws_route53_record" "validation" {
   for_each = {
     for o in aws_acm_certificate.this.domain_validation_options : o.domain_name => {

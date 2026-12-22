@@ -18,7 +18,7 @@ gateway_crds_sha256 = "e6d2d3407717f54b579b22ad4d164b6863895b3524f21250b0da0c1ff
 
 # Addresses
 domain_name = "platform-demo.click"
-hostnames   = ["argocd", "backstage", "grafana", "dex", "hubble", "shop"]
+hostnames   = ["argocd", "backstage", "grafana", "dex", "shop", "dev.shop", "stage.shop"]
 
 # The API endpoint is public and IAM-authenticated (accepted risk, .trivyignore.yaml).
 api_allowed_cidrs = ["0.0.0.0/0"]
@@ -28,7 +28,7 @@ admin_role_names  = ["platform-demo-github-apply"]
 admin_user_names  = ["terraform-platform"]
 viewer_role_names = ["platform-demo-github-plan"]
 
-log_retention_days = 30
+log_retention_days = 7
 
 # Nodes: Spot, 4 vCPU / 16 GiB, several families so Spot can pick whichever is cheapest and available.
 node_instance_types = ["m6i.xlarge", "m6a.xlarge", "m5.xlarge", "m5a.xlarge", "m7i.xlarge", "m7a.xlarge"]

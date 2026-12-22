@@ -104,7 +104,7 @@ resource "aws_db_parameter_group" "this" {
 # Terraform remove it.
 resource "aws_cloudwatch_log_group" "postgresql" {
   #checkov:skip=CKV_AWS_158:The PostgreSQL log holds error messages and DDL, not data; the default CloudWatch encryption is enough for a test environment.
-  #checkov:skip=CKV_AWS_338:Retention is a variable (30 days in platform.auto.tfvars); one year is not worth its cost for an ephemeral platform.
+  #checkov:skip=CKV_AWS_338:Retention is a variable (7 days in platform.auto.tfvars); one year is not worth its cost for an ephemeral platform.
   name              = "/aws/rds/instance/${var.identifier}/postgresql"
   retention_in_days = var.log_retention_days
 

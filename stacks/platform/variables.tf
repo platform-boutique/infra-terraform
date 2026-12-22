@@ -56,7 +56,7 @@ variable "domain_name" {
 }
 
 variable "hostnames" {
-  description = "Host names under the domain that point at the load balancer, one per platform UI."
+  description = "Host names under the domain that point at the load balancer: the platform UIs, the prod shop (shop) and the dev and stage shops (dev.shop, stage.shop). A name may have more than one label."
   type        = list(string)
 }
 

@@ -176,7 +176,7 @@ raise it with a kubelet setting if the cluster ever runs out of pod slots.
 EKS access entries, no `aws-auth` ConfigMap. Cluster-admin: the apply role (`admin_role_names`) and the users in
 `admin_user_names`; the identity that creates the cluster gets nothing extra, so a laptop and the pipeline build the same cluster. The plan role may only read (Terraform refreshes the Helm releases, which live in Secrets). The public API endpoint
 is open to every address (`api_allowed_cidrs`) and every request is authenticated by IAM; the private endpoint is on for the nodes.
-Secrets are encrypted with a customer-managed KMS key. The control plane logs (all five types) go to CloudWatch for 30 days.
+Secrets are encrypted with a customer-managed KMS key. The control plane logs (all five types) go to CloudWatch for 7 days.
 
 ## Database
 
@@ -189,7 +189,7 @@ Backstage's catalog lives in a **Multi-AZ RDS for PostgreSQL** instance (not Aur
 | Availability | Multi-AZ: a synchronous standby in the second zone, automatic failover | survives the loss of a zone |
 | Network | DB subnet group on the private subnets, not public; 5432 only from the **nodes' security group** | pods use the Cilium overlay and leave through the node, so the node security group is the source |
 | TLS | required (`rds.force_ssl = 1` in the parameter group) | clients use `sslmode=require` or stricter |
-| Backups, logs | 7 days of automated backups with point-in-time recovery; the `postgresql` log exported to CloudWatch (30 days) | |
+| Backups, logs | 7 days of automated backups with point-in-time recovery; the `postgresql` log exported to CloudWatch (7 days) | |
 | Authentication | master user `backstage`, password generated and kept by RDS in Secrets Manager; IAM database authentication on | the password never reaches the state |
 | Off | Performance Insights, enhanced monitoring | cost; accepted risks are written next to the resources (inline `#checkov:skip`) |
 

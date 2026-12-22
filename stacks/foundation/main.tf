@@ -14,4 +14,7 @@ module "certificate" {
 
   domain_name = var.domain_name
   zone_id     = data.aws_route53_zone.this.zone_id
+
+  # The shop has one host per environment: shop (prod), dev.shop and stage.shop. A wildcard covers one label, so *.domain does not cover the last two.
+  additional_names = ["*.shop.${var.domain_name}"]
 }
