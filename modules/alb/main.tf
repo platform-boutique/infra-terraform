@@ -93,7 +93,7 @@ resource "aws_lb" "this" {
 }
 
 resource "aws_lb_target_group" "gateway" {
-  #checkov:skip=CKV_AWS_378:HTTP between the ALB and the nodes inside the VPC: TLS ends at the ALB, and the Cilium Gateway listens on plain HTTP.
+  #checkov:skip=CKV_AWS_378:HTTP between the ALB and the nodes inside the VPC: TLS ends at the ALB, and the ingress gateway listens on plain HTTP.
   name        = "${var.name}-gw"
   vpc_id      = var.vpc_id
   target_type = "instance"

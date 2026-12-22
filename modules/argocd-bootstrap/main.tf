@@ -14,7 +14,7 @@
 #
 # Everything here is installed with the Helm provider only: it is the one that can plan before the cluster exists (kubernetes_manifest
 # cannot). Hence the two tiny local charts in charts/. Nothing here creates an AWS resource from Kubernetes: Argo CD has no
-# LoadBalancer Service and no Ingress, it is reached through the ALB and the Cilium Gateway (docs/alb-and-gateway.md).
+# LoadBalancer Service and no Ingress, it is reached through the ALB and the ingress gateway (docs/alb-and-gateway.md).
 #
 # The cluster is brand new when this runs: no Kyverno (its policies and webhooks arrive later through Git), no External Secrets Operator,
 # no Prometheus/monitoring CRDs, no Gateway. Nothing in the bootstrap depends on them (no ServiceMonitor, no ExternalSecret, no policy exception).
@@ -94,7 +94,7 @@ resource "helm_release" "argocd" {
 
     configs = {
       params = {
-        # TLS ends at the ALB; the Cilium Gateway talks plain HTTP to the server inside the cluster.
+        # TLS ends at the ALB; the ingress gateway talks plain HTTP to the server inside the cluster.
         "server.insecure" = true
       }
       cm = {

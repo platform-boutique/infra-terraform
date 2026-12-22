@@ -18,3 +18,23 @@ module "certificate" {
   # The shop has one host per environment: shop (prod), dev.shop and stage.shop. A wildcard covers one label, so *.domain does not cover the last two.
   additional_names = ["*.shop.${var.domain_name}"]
 }
+
+# The domain identity the platform sends mail from (email-service in prod), with DKIM. It outlives the platform like the certificate: the
+# verification records stay valid, and the SES sandbox request (a console step) is made once. The sending role is in stacks/platform.
+module "ses" {
+  source = "../../modules/ses-identity"
+
+  domain_name = var.domain_name
+  zone_id     = data.aws_route53_zone.this.zone_id
+}
+
+# The S3 buckets of the observability stacks (stage and prod), per backend: they keep the data across destroys of the platform. The
+# roles that use them are in stacks/platform.
+module "observability_buckets" {
+  source = "../../modules/observability-buckets"
+
+  name        = var.name
+  stacks      = var.observability_stacks
+  backends    = var.observability_backends
+  expiry_days = var.observability_expiry_days
+}

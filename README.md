@@ -4,16 +4,16 @@ Terraform for the platform-demo AWS environment: a highly available VPC, an EKS 
 node pools (prod, nonprod, platform), a Multi-AZ PostgreSQL database, an ALB that Terraform owns, and HTTPS for `platform-demo.click`. **Every AWS resource is created and destroyed by Terraform; Kubernetes creates none.**
 
 ```
-internet --:443--> ALB (TLS ends here; port 80 redirects; public /24 subnets, 3 zones) --:8080--> nodes (private /24 subnets, 3 zones, Spot) --> Cilium Gateway --> Services
+internet --:443--> ALB (TLS ends here; port 80 redirects; public /24 subnets, 3 zones) --:8080--> nodes (private /24 subnets, 3 zones, Spot) --> Istio gateway --> Services
                                                                   \-- 3 NAT gateways (one per zone) for everything outbound; S3 through a free gateway endpoint
 ```
 
 | Path | What |
 |---|---|
 | `stacks/bootstrap` | What everything stands on, never destroyed: the state bucket and GitHub's OIDC provider with the pipeline's two roles. Applied by a person with `scripts/bootstrap.sh`. |
-| `stacks/foundation` | What outlives the platform: the ACM certificate for the domain. |
+| `stacks/foundation` | What outlives the platform: the ACM certificate for the domain and the SES domain identity (with DKIM) the platform sends mail from. |
 | `stacks/platform` | The platform: composes the modules below. Built and destroyed through the pipeline. |
-| `modules/` | `network`, `eks-cluster`, `cilium` (SPIRE, WireGuard), `eks-nodes` (one node group per pool), `karpenter` (its AWS side), `storage-class` (default gp3), `argocd-bootstrap` (Argo CD, root Application; Git takes over), `alb`, `certificate`, `dns`, `database` (Multi-AZ RDS), `secrets-access` (each explained in [Architecture](docs/architecture.md)). |
+| `modules/` | `network`, `eks-cluster`, `cilium` (Cilium, Gateway API CRDs), `eks-nodes` (one node group per pool), `karpenter` (its AWS side), `storage-class` (default gp3), `argocd-bootstrap` (Argo CD, root Application; Git takes over), `alb`, `certificate`, `dns`, `database` (Multi-AZ RDS), `secrets-access` (one External Secrets role per tenant), `irsa-role`, `ses-identity` (each explained in [Architecture](docs/architecture.md)). |
 | `scripts/` | `bootstrap.sh`, `state-bucket.sh`, the destroy helpers, `update-gateway-api-crds.sh`. |
 | `docs/` | The documentation, rendered in the developer portal. |
 

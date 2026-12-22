@@ -46,7 +46,7 @@ variable "internal_cidrs" {
 }
 
 variable "gateway_port" {
-  description = "Port the Cilium Gateway listeners bind on every node (hostNetwork). The load balancer sends traffic here. Above 1023: Cilium's Envoy has no privileges for lower ports."
+  description = "Port the ingress gateway listens on on every node. The load balancer sends traffic here."
   type        = number
 
   validation {

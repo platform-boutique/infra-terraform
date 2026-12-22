@@ -30,32 +30,19 @@ variable "pod_cidr_mask_size" {
 }
 
 variable "operator_replicas" {
-  description = "Replicas of the Cilium operator (2 = highly available, one per node)."
+  description = "Replicas of the Cilium operator (2 = highly available, one per node of the platform pool)."
   type        = number
   default     = 2
 }
 
-variable "mutual_authentication_enabled" {
-  description = "Install SPIRE with Cilium and enable mutual authentication (SPIFFE identities, authentication.mode: required in policies). Beta in Cilium, deprecated in 1.20."
-  type        = bool
-}
-
-variable "spire_storage_class_name" {
-  description = "StorageClass of the SPIRE server's PersistentVolumeClaim (the gp3 class of modules/storage-class). Only a name: the class does not exist yet when Cilium is installed, so the claim stays Pending until it does."
+variable "pool_label_key" {
+  description = "Label (and taint) key that marks a node's pool (label platform.demo/pool=<pool>, NoSchedule taint with the same key)."
   type        = string
+  default     = "platform.demo/pool"
 }
 
-variable "spire_data_size" {
-  description = "Size of the SPIRE server's volume (a small database and the CA)."
+variable "operator_pool" {
+  description = "Pool the Cilium operator runs on (nodeSelector, and the value of the NoSchedule taint it tolerates)."
   type        = string
-}
-
-variable "encryption_enabled" {
-  description = "Transparent WireGuard encryption of pod traffic between nodes. Needs UDP 51871 between the nodes and a kernel with WireGuard."
-  type        = bool
-}
-
-variable "node_encryption_enabled" {
-  description = "Also encrypt node-to-node, pod-to-node and node-to-pod traffic (covers the Gateway's host-network Envoy). Beta in Cilium; only effective when encryption_enabled is true."
-  type        = bool
+  default     = "platform"
 }

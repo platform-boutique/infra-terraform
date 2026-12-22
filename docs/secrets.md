@@ -24,18 +24,29 @@ it. Created in the console, the value never touches Git or the state, and it sur
 3. **KMS key source**: My current account, key `alias/aws/ssm` (the default, free).
 4. **Value**: the secret. **Create parameter**. Repeat for each row.
 
-## How the cluster gets them
+## One role per tenant
 
-`module.secrets_access` creates an IAM role, `<cluster>-external-secrets`, that may read **only** `/platform-demo/*` (and decrypt through
-Systems Manager). The External Secrets Operator is installed through GitOps, but its **service account is created by Terraform**
-(`modules/argocd-bootstrap`): `external-secrets/external-secrets`, annotated with that role (`terraform output external_secrets_role_arn`).
+`module.secrets_access` creates one IAM role per tenant, `<cluster>-external-secrets-<tenant>`, each allowed to read **only** its own paths
+in Parameter Store (and to decrypt through Systems Manager):
+
+| Tenant | Reads | Trusted service account |
+|---|---|---|
+| `dev`, `stage`, `prod` | `/platform-demo/<env>/*` | `external-secrets/external-secrets-<env>` |
+| `platform` | the paths in `platform_parameter_paths` (`github-oauth`, `github`, `dockerhub`, `rds/backstage` under `/platform-demo/`), and the RDS secret of Backstage | `external-secrets/external-secrets` |
+
+A SecretStore of a tenant uses its tenant's service account, so a namespace that uses another tenant's store reads nothing of it (the
+rule "a namespace uses only its tenant's store" is Kyverno's, in the Helm repository). The prefix and the environments are
+`secrets_parameter_prefix` and `secret_environments` in `platform.auto.tfvars`; the roles' ARNs are `terraform output external_secrets_role_arns`.
+
+The External Secrets Operator is installed through GitOps, but the **platform service account is created by Terraform**
+(`modules/argocd-bootstrap`): `external-secrets/external-secrets`, annotated with the platform role (`terraform output external_secrets_role_arn`).
 The role's ARN contains the AWS account id, which a public Git repository must never hold, so the operator's chart in Git runs with
 `serviceAccount.create=false` and `serviceAccount.name=external-secrets`, in the namespace `external-secrets` (which Terraform also creates, with
 Pod Security `baseline`). The operator turns the parameters into the Kubernetes Secrets the charts expect (`sso/dex-secrets`,
-`backstage/backstage-secrets`).
+`backstage/backstage-secrets`). The service accounts of dev, stage and prod do not exist yet: they need the same annotation with their
+role's ARN.
 
-The role's prefix is `secrets_parameter_prefix` in `platform.auto.tfvars` (`/platform-demo`). The GitHub OAuth App's callback URL is the HTTPS address
-Dex is served on: **`https://dex.platform-demo.click/callback`** (see [the ALB and the Gateway](alb-and-gateway.md)).
+The GitHub OAuth App's callback URL is the HTTPS address Dex is served on: **`https://dex.platform-demo.click/callback`** (see [the ALB and the Gateway](alb-and-gateway.md)).
 
 ## The database
 
@@ -55,7 +66,7 @@ The first four are plain `aws_ssm_parameter` resources of type String under `<se
 SecureString parameters above they are removed with the platform and written again by the next one. The password exists only in Secrets
 Manager.
 
-**What the External Secrets role may read.** `module.secrets_access` adds, besides `/platform-demo/*` in Parameter Store, exactly two things, both
+**What the platform's External Secrets role may read.** `module.secrets_access` adds, besides its Parameter Store paths, exactly two things, both
 read-only: `secretsmanager:GetSecretValue` and `DescribeSecret` on **that one secret's ARN** (no wildcard, no listing of other secrets), and `kms:Decrypt` on the
 database's KMS key, only when the request comes through Secrets Manager (`kms:ViaService`). The role's ARN is unchanged
 (`terraform output external_secrets_role_arn`). In the Helm repository an `ExternalSecret` reads the four parameters (`ssm`) and the secret
@@ -78,3 +89,13 @@ switched off in a separate, reviewed change. Cross-region replicas, Performance 
 ## The database password is found by name
 
 RDS keeps the master password in a Secrets Manager secret named `rds!db-<random id>`, and the id changes every time the database is built, so it cannot be written down in Git. The External Secrets Operator therefore **finds** the secret by that name pattern (an ExternalSecret with `dataFrom.find`, in the Helm repository's `external-secrets-config`). This needs `secretsmanager:ListSecrets` (names only; it cannot be limited to a resource); reading a value stays limited to the exact ARN of the database's secret, and decrypting to its own KMS key.
+
+## Sending e-mail (SES)
+
+`stacks/foundation` creates the SES **domain identity** for `platform-demo.click` with Easy DKIM: the three DKIM CNAME records are written into the
+hosted zone, so the identity verifies itself. It outlives the platform. SES starts in the **sandbox** (verified recipients only, 200 mails a day,
+1 a second); recipient addresses are verified by hand in the console, and production access is a request to AWS.
+
+email-service sends from prod only. `stacks/platform` creates the role `<cluster>-email-service` (`modules/irsa-role`): it allows `ses:SendEmail` and
+`ses:SendRawEmail` on the domain identity's ARN and nothing else, and only the service account `email_service_account` (`prod-email-service/email-service`)
+may assume it. The prod service account needs the annotation `eks.amazonaws.com/role-arn` with `terraform output email_service_role_arn`.

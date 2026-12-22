@@ -16,6 +16,9 @@ locals {
     { for n in var.admin_user_names : "user-${n}" => "${local.iam_arn_base}:user/${n}" },
   )
   viewer_principal_arns = { for n in var.viewer_role_names : "role-${n}" => "${local.iam_arn_base}:role/${n}" }
+
+  # Namespace of the External Secrets Operator and of the tenants' service accounts that its SecretStores use.
+  external_secrets_namespace = split("/", var.external_secrets_service_account)[0]
 }
 
 # The three address ranges are carved out by hand, so check them: an overlap would not fail anywhere until pods cannot reach services.
@@ -76,13 +79,6 @@ module "cilium" {
   gateway_api_version = var.gateway_api_version
   gateway_crds_sha256 = var.gateway_crds_sha256
   pod_cidr            = var.pod_cidr
-
-  # SPIRE mutual authentication and WireGuard encryption (the restart that makes Cilium use its SPIFFE identity is done by GitOps).
-  mutual_authentication_enabled = var.cilium_mutual_authentication_enabled
-  spire_storage_class_name      = var.storage_class_name
-  spire_data_size               = var.spire_data_size
-  encryption_enabled            = var.cilium_encryption_enabled
-  node_encryption_enabled       = var.cilium_node_encryption_enabled
 
   depends_on = [module.eks_cluster]
 }
@@ -165,19 +161,32 @@ module "dns" {
   alb_zone_id  = module.alb.zone_id
 }
 
-# 6. Read access to the platform's secrets in Parameter Store for the External Secrets Operator (installed later through GitOps).
+# 6. Read access to the secrets in Parameter Store for the External Secrets Operator (installed later through GitOps): one role per
+#    tenant, each limited to its own paths (MT-8). dev, stage and prod read /<prefix>/<env>; the platform reads the paths listed in
+#    platform_parameter_paths and the one Secrets Manager secret RDS keeps Backstage's database password in (see "The database").
 module "secrets_access" {
   source = "../../modules/secrets-access"
 
   name              = module.eks_cluster.name
   oidc_provider_arn = module.eks_cluster.oidc_provider_arn
   oidc_provider     = module.eks_cluster.oidc_provider
-  parameter_prefix  = var.secrets_parameter_prefix
-  service_account   = var.external_secrets_service_account # the account module.argocd_bootstrap creates
 
-  # Also read-only access to the one Secrets Manager secret RDS keeps the database password in, and decrypt it (see "The database").
-  secret_arns         = [module.database.master_user_secret_arn]
-  secret_kms_key_arns = [module.database.kms_key_arn]
+  tenants = merge(
+    {
+      for env in var.secret_environments : env => {
+        service_account = "${local.external_secrets_namespace}/external-secrets-${env}"
+        parameter_paths = ["${var.secrets_parameter_prefix}/${env}"]
+      }
+    },
+    {
+      platform = {
+        service_account     = var.external_secrets_service_account # the account module.argocd_bootstrap creates
+        parameter_paths     = [for p in var.platform_parameter_paths : "${var.secrets_parameter_prefix}/${p}"]
+        secret_arns         = [module.database.master_user_secret_arn]
+        secret_kms_key_arns = [module.database.kms_key_arn]
+      }
+    },
+  )
 }
 
 # ==================================================================================================================================
@@ -223,8 +232,7 @@ check "argocd_hostname_is_published" {
   }
 }
 
-# 7. The default StorageClass (gp3, encrypted). After the nodes module: that is where the EBS CSI driver is installed. The SPIRE server's
-#    claim (created earlier, by Cilium) is Pending until this class exists, then binds by itself.
+# 7. The default StorageClass (gp3, encrypted). After the nodes module: that is where the EBS CSI driver is installed.
 module "storage_class" {
   source = "../../modules/storage-class"
 
@@ -250,10 +258,141 @@ module "argocd_bootstrap" {
   git_path     = var.gitops_path
 
   external_secrets_service_account = var.external_secrets_service_account
-  external_secrets_role_arn        = module.secrets_access.role_arn
+  external_secrets_role_arn        = module.secrets_access.role_arns["platform"]
 
   # Nodes Ready, Cilium running, CoreDNS and the EBS CSI driver installed, the default StorageClass in place.
   depends_on = [module.cilium, module.eks_nodes, module.storage_class]
 }
 
 # END section: storage class and Argo CD bootstrap
+
+# ==================================================================================================================================
+# email-service: sending through SES
+# ==================================================================================================================================
+# Real sending is prod only (dev and stage store mails and send nothing), so only prod's service account gets a role. It may send from
+# the domain identity of stacks/foundation and from nothing else. The ARN is built from the domain: the identity outlives this stack.
+data "aws_iam_policy_document" "email_ses" {
+  statement {
+    sid       = "SendFromTheDomainIdentity"
+    actions   = ["ses:SendEmail", "ses:SendRawEmail"]
+    resources = ["arn:${data.aws_partition.current.partition}:ses:${var.region}:${data.aws_caller_identity.current.account_id}:identity/${var.domain_name}"]
+  }
+}
+
+module "email_service_role" {
+  source = "../../modules/irsa-role"
+
+  name              = "${module.eks_cluster.name}-email-service"
+  description       = "email-service in prod: send mail through SES from the platform domain only"
+  oidc_provider_arn = module.eks_cluster.oidc_provider_arn
+  oidc_provider     = module.eks_cluster.oidc_provider
+  service_accounts  = [var.email_service_account]
+  policy_name       = "send-from-domain-identity"
+  policy_json       = data.aws_iam_policy_document.email_ses.json
+  tags              = local.tags
+}
+
+# ==================================================================================================================================
+# Observability: S3 access per stack, and Grafana's read-only CloudWatch access
+# ==================================================================================================================================
+# The buckets are in stacks/foundation (they keep the data across destroys); the roles are here because they trust this cluster's OIDC
+# provider, which is new on every build. One role per stack (stage, prod), for the pods of its backends: only its own buckets, built with
+# the rule of modules/observability-buckets (<name>-obs-<stack>-<backend>-<account id>).
+locals {
+  observability_bucket_arns = {
+    for stack in keys(var.observability_service_accounts) : stack => [
+      for backend in var.observability_backends :
+      "arn:${data.aws_partition.current.partition}:s3:::${var.name}-obs-${stack}-${backend}-${data.aws_caller_identity.current.account_id}"
+    ]
+  }
+}
+
+data "aws_iam_policy_document" "observability_s3" {
+  for_each = local.observability_bucket_arns
+
+  statement {
+    sid       = "ListOwnBuckets"
+    actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
+    resources = each.value
+  }
+
+  statement {
+    sid = "ReadWriteOwnObjects"
+    actions = [
+      "s3:GetObject",
+      "s3:PutObject",
+      "s3:DeleteObject",
+      "s3:AbortMultipartUpload",
+      "s3:ListMultipartUploadParts",
+    ]
+    resources = [for arn in each.value : "${arn}/*"]
+  }
+}
+
+module "observability_role" {
+  source   = "../../modules/irsa-role"
+  for_each = var.observability_service_accounts
+
+  name              = "${module.eks_cluster.name}-observability-${each.key}"
+  description       = "Observability backends of the ${each.key} stack: read and write its own S3 buckets only"
+  oidc_provider_arn = module.eks_cluster.oidc_provider_arn
+  oidc_provider     = module.eks_cluster.oidc_provider
+  service_accounts  = each.value
+  policy_name       = "own-s3-buckets"
+  policy_json       = data.aws_iam_policy_document.observability_s3[each.key].json
+  tags              = local.tags
+}
+
+# Grafana reads CloudWatch (control plane logs, RDS, ElastiCache, ALB and NAT metrics): read-only. The actions are the ones Grafana's
+# CloudWatch data source documents; log queries are limited to the cluster's and the databases' log groups.
+data "aws_iam_policy_document" "grafana_cloudwatch" {
+  #checkov:skip=CKV_AWS_356:Metrics, log group listing and tag lookups cannot be limited to a resource; every action here is read-only.
+  #checkov:skip=CKV_AWS_111:Read-only actions only; nothing here writes.
+  statement {
+    sid = "ReadMetricsAndAlarms"
+    actions = [
+      "cloudwatch:DescribeAlarmsForMetric",
+      "cloudwatch:DescribeAlarmHistory",
+      "cloudwatch:DescribeAlarms",
+      "cloudwatch:ListMetrics",
+      "cloudwatch:GetMetricData",
+      "cloudwatch:GetMetricStatistics",
+      "cloudwatch:GetInsightRuleReport",
+    ]
+    resources = ["*"]
+  }
+
+  statement {
+    sid       = "FindLogGroups"
+    actions   = ["logs:DescribeLogGroups", "logs:DescribeLogStreams", "logs:GetLogGroupFields", "logs:GetQueryResults", "logs:StopQuery"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid     = "QueryClusterAndDatabaseLogs"
+    actions = ["logs:StartQuery", "logs:GetLogEvents", "logs:FilterLogEvents"]
+    resources = [
+      "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/eks/${module.eks_cluster.name}/*",
+      "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/rds/*",
+    ]
+  }
+
+  statement {
+    sid       = "ResolveNamesAndTags"
+    actions   = ["ec2:DescribeTags", "ec2:DescribeInstances", "ec2:DescribeRegions", "tag:GetResources"]
+    resources = ["*"]
+  }
+}
+
+module "grafana_cloudwatch_role" {
+  source = "../../modules/irsa-role"
+
+  name              = "${module.eks_cluster.name}-grafana-cloudwatch"
+  description       = "Grafana: read-only access to CloudWatch metrics and the cluster's and databases' logs"
+  oidc_provider_arn = module.eks_cluster.oidc_provider_arn
+  oidc_provider     = module.eks_cluster.oidc_provider
+  service_accounts  = [var.grafana_service_account]
+  policy_name       = "read-cloudwatch"
+  policy_json       = data.aws_iam_policy_document.grafana_cloudwatch.json
+  tags              = local.tags
+}

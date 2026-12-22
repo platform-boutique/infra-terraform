@@ -1,12 +1,11 @@
 # The cluster's default StorageClass: gp3, encrypted, through the EBS CSI driver.
 #
 # EKS ships only the legacy `gp2` class (in-tree provisioner, unencrypted unless the account default says so, default of the cluster),
-# and there is no gp3 class. PersistentVolumeClaims (Cilium's SPIRE server, and through GitOps Postgres, Loki, Mimir, Grafana ...) should
+# and there is no gp3 class. PersistentVolumeClaims (through GitOps: Postgres, Loki, Mimir, Grafana ...) should
 # get encrypted gp3 volumes, so this module creates the class and makes it the one default.
 #
 # This module must be applied AFTER the EBS CSI add-on (modules/eks-nodes): a claim whose class is created before the driver exists
 # just waits, but nothing proves the driver can provision until it runs, and the stack orders it after the nodes module anyway.
-# (The SPIRE server's claim is created earlier, by Cilium, and stays Pending until this class exists: that is expected.)
 
 # --- The gp3 class, as a tiny local chart --------------------------------------------------------------------------------------
 # Installed with the Helm provider like the Gateway API CRDs (modules/cilium): the Helm provider is the one that can plan before the
