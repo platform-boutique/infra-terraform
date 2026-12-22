@@ -1,7 +1,7 @@
 # infra-terraform
 
 Terraform for the platform-demo AWS environment: a highly available VPC, an EKS cluster with Cilium as an overlay network, three Spot
-node pools (prod, nonprod, platform), PostgreSQL databases and Valkey caches per environment (and a database for Backstage), an ALB that Terraform owns, and HTTPS for `platform-demo.click`. **Every AWS resource is created and destroyed by Terraform; Kubernetes creates none.**
+node pools (prod, nonprod, platform), a PostgreSQL database and a Valkey cache per switched-on environment (today dev), a database for Backstage, an ALB that Terraform owns, and HTTPS for `platform-demo.click`. **Every AWS resource is created and destroyed by Terraform; Kubernetes creates none.**
 
 ```
 internet --:443--> ALB (TLS ends here; port 80 redirects; public /24 subnets, 3 zones) --:8080--> nodes (private /24 subnets, 3 zones, Spot) --> Istio gateway --> Services

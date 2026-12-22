@@ -232,7 +232,8 @@ Secrets are encrypted with a customer-managed KMS key. The control plane logs (a
 
 ## Databases
 
-**RDS for PostgreSQL** (not Aurora), `modules/database`, four instances:
+**RDS for PostgreSQL** (not Aurora), `modules/database`, up to four instances (until stage and prod are deployed, INFRA-PLAN P6, only
+Backstage's and dev's are switched on):
 
 | Instance | Used by | Class | Multi-AZ | 5432 from the pool |
 |---|---|---|---|---|
@@ -242,8 +243,8 @@ Secrets are encrypted with a customer-managed KMS key. The control plane logs (a
 | `<name>-prod` | prod's services | `db.t4g.small` | yes | `prod` |
 
 The environment instances (`data.tf`, `data.auto.tfvars`) hold one database and user per service; an in-cluster job creates them (RDS is
-private), so the instances are created empty and their master user is `postgres`. Removing an entry of `data_environments` switches
-that environment's database and cache off. The other settings are the same for all four:
+private), so the instances are created empty and their master user is `postgres`. An environment has a database and a cache only
+while it has an entry in `data_environments`. The other settings are the same for all four:
 
 | Setting | Value | Why |
 |---|---|---|
@@ -263,8 +264,8 @@ cluster gets the connection details and the password: [Secrets and the database]
 
 ## Caches
 
-One **ElastiCache Serverless** cache, engine Valkey, for each of dev, stage and prod (`modules/valkey`, `<name>-<environment>`); Backstage has
-none. Carts are the only data.
+One **ElastiCache Serverless** cache, engine Valkey, for each environment of `data_environments` (today dev; `modules/valkey`,
+`<name>-<environment>`); Backstage has none. Carts are the only data.
 
 | Setting | Value |
 |---|---|

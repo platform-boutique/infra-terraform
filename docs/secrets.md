@@ -32,7 +32,7 @@ in Parameter Store (and to decrypt through Systems Manager):
 
 | Tenant | Reads | Trusted service account |
 |---|---|---|
-| `dev`, `stage`, `prod` | `/platform-demo/<env>/*`, and the Secrets Manager secrets of its own database and cache | `external-secrets/external-secrets-<env>` |
+| `dev`, `stage`, `prod` | `/platform-demo/<env>/*`, and the Secrets Manager secrets of its own database and cache, if it has them | `external-secrets/external-secrets-<env>` |
 | `platform` | the paths in `platform_parameter_paths` (`github-oauth`, `github`, `dockerhub`, `rds/backstage` under `/platform-demo/`), and the RDS secret of Backstage | `external-secrets/external-secrets` |
 
 A SecretStore of a tenant uses its tenant's service account, so a namespace that uses another tenant's store reads nothing of it (the
@@ -93,7 +93,8 @@ RDS keeps the master password in a Secrets Manager secret named `rds!db-<random 
 
 ## The environments' databases and caches
 
-For each of `dev`, `stage` and `prod` Terraform creates a database and a cache ([Architecture](architecture.md#databases)). The environment's
+For each environment of `data_environments` (today only `dev`; `stage` and `prod` follow at INFRA-PLAN P6) Terraform creates a database and
+a cache ([Architecture](architecture.md#databases)); an environment without them has none of the parameters and secrets below. The environment's
 SecretStore (role above) reads:
 
 | What | Where | Type |

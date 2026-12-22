@@ -1,5 +1,5 @@
 # ==================================================================================================================================
-# Data services per environment (INFRA-PLAN 5.7): one PostgreSQL instance and one Valkey cache for dev, stage and prod, each admitting
+# Data services per environment (INFRA-PLAN 5.7): one PostgreSQL instance and one Valkey cache for each of dev, stage and prod that is switched on, each admitting
 # only the security group of the node pool that runs the environment (MT-9). Which environments exist is data_environments: removing an
 # entry switches its database and cache off (I-16). Connection details: <secrets_parameter_prefix>/<environment>/{rds,valkey}/*, read by
 # the environment's SecretStore. Backstage's database is in main.tf.
