@@ -13,12 +13,12 @@ pod_cidr     = "10.244.0.0/16"
 # Versions that must fit together: Cilium 1.20 documents Kubernetes 1.33 to 1.36 (EKS also offers 1.37).
 kubernetes_version  = "1.36"
 cilium_version      = "1.20.3"
-gateway_api_version = "v1.6.3"
-gateway_crds_sha256 = "356c2b8e286a964dc20995435659ad1095386329974793af10bbfe3eff977fe5"
+gateway_api_version = "v1.7.0"
+gateway_crds_sha256 = "e6d2d3407717f54b579b22ad4d164b6863895b3524f21250b0da0c1ff9a05d53"
 
 # Addresses
 domain_name = "platform-demo.click"
-hostnames   = ["argocd", "backstage", "grafana", "dex", "hubble", "shop"]
+hostnames   = ["argocd", "backstage", "grafana", "dex", "shop", "dev.shop", "stage.shop"]
 
 # The API endpoint is public and IAM-authenticated (accepted risk, .trivyignore.yaml).
 api_allowed_cidrs = ["0.0.0.0/0"]
@@ -28,7 +28,7 @@ admin_role_names  = ["platform-demo-github-apply"]
 admin_user_names  = ["terraform-platform"]
 viewer_role_names = ["platform-demo-github-plan"]
 
-log_retention_days = 30
+log_retention_days = 7
 
 # Nodes: Spot, 4 vCPU / 16 GiB, several families so Spot can pick whichever is cheapest and available.
 node_instance_types = ["m6i.xlarge", "m6a.xlarge", "m5.xlarge", "m5a.xlarge", "m7i.xlarge", "m7a.xlarge"]
@@ -54,15 +54,6 @@ database_username                  = "backstage"
 database_backup_retention_days     = 7
 database_deletion_protection       = false
 database_skip_final_snapshot       = true
-
-# ----------------------------------------------------------------------------------------------------------------------------------
-# gVisor on every node (docs/gvisor.md). The release is pinned; the node verifies the SHA-512 gVisor publishes next to the tarball
-# (https://storage.googleapis.com/gvisor/releases/release/<release>/x86_64/gvisor.tar.bz2.sha512) and refuses a download that differs.
-# To update: pick a release, download its .sha512 file, compare it with the tarball, and change both values together.
-# systrap works on ordinary (non-metal) EC2 instances; kvm would need bare metal.
-gvisor_release  = "20261019.0"
-gvisor_sha512   = "7cbc2aeeee809dcccfb40e612504a1b76f2c119790cee59e482f7b35428cccc4f71705e7e322442d07d1f7d29b5d9e72e31319fc3088d6dcbec9fc7c1f0d8881"
-gvisor_platform = "systrap"
 
 # ---- BEGIN section: Cilium security, storage class, Argo CD bootstrap ------------------------------
 

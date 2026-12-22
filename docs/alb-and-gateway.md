@@ -24,11 +24,11 @@ listens on 8080, the targets are unhealthy and the ALB answers `503`.
 
 ## Domain and TLS
 
-- The ALB serves **HTTPS** on 443 with the ACM certificate for `platform-demo.click` and `*.platform-demo.click` (`stacks/foundation`); port 80 only
+- The ALB serves **HTTPS** on 443 with the ACM certificate for `platform-demo.click`, `*.platform-demo.click` and `*.shop.platform-demo.click` (`stacks/foundation`; a wildcard covers one label, so the second name does not cover `dev.shop.`); port 80 only
   redirects to HTTPS. Both ports admit only `alb_allowed_cidrs`. TLS ends at the ALB; from there to the nodes it is plain HTTP inside the VPC,
   so the Cilium Gateway needs only an **HTTP** listener on `gateway_port` (no certificate Secret in the cluster).
-- Every UI has a host name (`argocd.`, `backstage.`, `grafana.`, `dex.`, `hubble.`, `shop.platform-demo.click`): an alias record in the
-  domain's hosted zone pointing at the ALB (`modules/dns`). The platform's routes are host-based, so they match.
+- Every UI and every shop has a host name (`argocd.`, `backstage.`, `grafana.`, `dex.`, `shop.` for prod, `dev.shop.`, `stage.shop.platform-demo.click`):
+  an alias record in the domain's hosted zone pointing at the ALB (`modules/dns`). The platform's routes are host-based, so they match.
 - The hosted zone and the certificate are looked up, never created by the platform stack, so `terraform destroy` of the platform leaves
   the domain, the zone ($0.50 a month) and the certificate (free) alone.
 - The `platform-gateway` chart still always renders an HTTPS listener with a certificate Secret; for this environment that listener

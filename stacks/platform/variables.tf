@@ -41,12 +41,12 @@ variable "cilium_version" {
 }
 
 variable "gateway_api_version" {
-  description = "Version of the Gateway API CRDs (standard channel)."
+  description = "Version of the Gateway API CRDs (experimental channel, a superset of the standard one)."
   type        = string
 }
 
 variable "gateway_crds_sha256" {
-  description = "SHA-256 of standard-install.yaml of that Gateway API release: the download is refused if it differs."
+  description = "SHA-256 of experimental-install.yaml of that Gateway API release: the download is refused if it differs."
   type        = string
 }
 
@@ -56,7 +56,7 @@ variable "domain_name" {
 }
 
 variable "hostnames" {
-  description = "Host names under the domain that point at the load balancer, one per platform UI."
+  description = "Host names under the domain that point at the load balancer: the platform UIs, the prod shop (shop) and the dev and stage shops (dev.shop, stage.shop). A name may have more than one label."
   type        = list(string)
 }
 
@@ -166,24 +166,6 @@ variable "database_deletion_protection" {
 variable "database_skip_final_snapshot" {
   description = "Skip the database's final snapshot on deletion. True while the platform is ephemeral; a production environment sets false."
   type        = bool
-}
-
-# ==================================================================================================================================
-# gVisor (sandboxed runtime on every node)
-# ==================================================================================================================================
-variable "gvisor_release" {
-  description = "gVisor release installed on every node (gs://gvisor/releases/release/<release>/x86_64/)."
-  type        = string
-}
-
-variable "gvisor_sha512" {
-  description = "SHA-512 of that release's gvisor.tar.bz2, as published next to it: the node refuses a download that differs."
-  type        = string
-}
-
-variable "gvisor_platform" {
-  description = "gVisor platform: systrap works on ordinary EC2 instances (no KVM); kvm needs bare metal or nested virtualization."
-  type        = string
 }
 
 # ---- BEGIN section: Cilium security, storage class, Argo CD bootstrap --------------------------

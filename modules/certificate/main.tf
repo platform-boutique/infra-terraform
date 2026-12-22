@@ -2,8 +2,9 @@
 # are used with a load balancer. Requested and validated with no clicking: the validation records are written into the hosted zone.
 
 resource "aws_acm_certificate" "this" {
+  #checkov:skip=CKV2_AWS_71:The wildcards are on purpose (INFRA-PLAN 5.5): one certificate for every host of the platform and the shop. The main name is the apex, without a wildcard.
   domain_name               = var.domain_name
-  subject_alternative_names = ["*.${var.domain_name}"]
+  subject_alternative_names = concat(["*.${var.domain_name}"], var.additional_names)
   validation_method         = "DNS"
 
   tags = var.tags
@@ -13,7 +14,7 @@ resource "aws_acm_certificate" "this" {
   }
 }
 
-# The apex and the wildcard are validated by the same record, hence the key by domain name and allow_overwrite.
+# The apex and the first wildcard are validated by the same record, hence the key by domain name and allow_overwrite.
 resource "aws_route53_record" "validation" {
   for_each = {
     for o in aws_acm_certificate.this.domain_validation_options : o.domain_name => {

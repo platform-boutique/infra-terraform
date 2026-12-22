@@ -30,7 +30,7 @@ The default security group allows nothing.
 The community EKS module cannot create the cluster, Cilium and the nodes in one go:
 
 1. **`eks-cluster`**: the control plane with *no* add-ons. EKS does not install the AWS VPC CNI, kube-proxy or CoreDNS here.
-2. **`cilium`**: the Gateway API CRDs (vendored unchanged in `modules/cilium/charts/gateway-api-crds`, checked against a SHA-256 and installed with the Helm provider, the only one that can plan before the cluster exists), then Cilium. It has to come before the nodes: a managed node group only becomes active when its
+2. **`cilium`**: the Gateway API CRDs (experimental channel, vendored unchanged in `modules/cilium/charts/gateway-api-crds`, checked against a SHA-256 and installed with the Helm provider, the only one that can plan before the cluster exists), then Cilium. It has to come before the nodes: a managed node group only becomes active when its
    nodes are Ready, and a node is not Ready until a CNI runs. Argo CD cannot do this job, because it needs nodes.
 3. **`eks-nodes`**: the Spot node group, CoreDNS and the EBS CSI driver (both need nodes).
 4. **`storage-class`**: the default `gp3` StorageClass, after the EBS CSI driver.
@@ -166,8 +166,7 @@ automatically, because the target group is attached to the Auto Scaling group.
 (the node's own processes still can). Pods that need AWS use IAM roles for service accounts (the EBS CSI driver, the External Secrets
 role); Cilium and the Gateway run in the host network and are not affected. The EBS CSI driver may log that it cannot reach the
 metadata service and falls back to the Kubernetes API for the node's zone and instance ID; it still works. The root volume is encrypted
-(gp3, the account's default EBS key). Every node also gets a second container runtime, gVisor, installed and checksum-verified at boot:
-[gVisor](gvisor.md).
+(gp3, the account's default EBS key).
 
 Pod limit: the AWS AMI derives it from the instance's network interfaces (58 on `m5.xlarge`). It is not needed for Cilium's overlay;
 raise it with a kubelet setting if the cluster ever runs out of pod slots.
@@ -177,7 +176,7 @@ raise it with a kubelet setting if the cluster ever runs out of pod slots.
 EKS access entries, no `aws-auth` ConfigMap. Cluster-admin: the apply role (`admin_role_names`) and the users in
 `admin_user_names`; the identity that creates the cluster gets nothing extra, so a laptop and the pipeline build the same cluster. The plan role may only read (Terraform refreshes the Helm releases, which live in Secrets). The public API endpoint
 is open to every address (`api_allowed_cidrs`) and every request is authenticated by IAM; the private endpoint is on for the nodes.
-Secrets are encrypted with a customer-managed KMS key. The control plane logs (all five types) go to CloudWatch for 30 days.
+Secrets are encrypted with a customer-managed KMS key. The control plane logs (all five types) go to CloudWatch for 7 days.
 
 ## Database
 
@@ -190,7 +189,7 @@ Backstage's catalog lives in a **Multi-AZ RDS for PostgreSQL** instance (not Aur
 | Availability | Multi-AZ: a synchronous standby in the second zone, automatic failover | survives the loss of a zone |
 | Network | DB subnet group on the private subnets, not public; 5432 only from the **nodes' security group** | pods use the Cilium overlay and leave through the node, so the node security group is the source |
 | TLS | required (`rds.force_ssl = 1` in the parameter group) | clients use `sslmode=require` or stricter |
-| Backups, logs | 7 days of automated backups with point-in-time recovery; the `postgresql` log exported to CloudWatch (30 days) | |
+| Backups, logs | 7 days of automated backups with point-in-time recovery; the `postgresql` log exported to CloudWatch (7 days) | |
 | Authentication | master user `backstage`, password generated and kept by RDS in Secrets Manager; IAM database authentication on | the password never reaches the state |
 | Off | Performance Insights, enhanced monitoring | cost; accepted risks are written next to the resources (inline `#checkov:skip`) |
 

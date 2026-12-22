@@ -7,7 +7,6 @@ nav:
   - Architecture: architecture.md
   - The ALB and the Gateway: alb-and-gateway.md
   - Secrets and the database: secrets.md
-  - gVisor: gvisor.md
   - The pipeline: pipeline.md
   - Operations: operations.md
 theme:

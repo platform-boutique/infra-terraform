@@ -106,11 +106,6 @@ module "eks_nodes" {
   max_size       = var.node_count + 2
   disk_size_gib  = var.node_disk_size_gib
 
-  # gVisor on every node (see the end of this file and docs/gvisor.md).
-  gvisor_release  = var.gvisor_release
-  gvisor_sha512   = var.gvisor_sha512
-  gvisor_platform = var.gvisor_platform
-
   depends_on = [module.cilium]
 }
 

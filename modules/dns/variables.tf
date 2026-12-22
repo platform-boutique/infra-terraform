@@ -9,12 +9,12 @@ variable "domain_name" {
 }
 
 variable "hostnames" {
-  description = "Host names (without the domain) that point at the load balancer, for example [\"argocd\", \"backstage\"]."
+  description = "Host names (without the domain) that point at the load balancer, for example [\"argocd\", \"dev.shop\"]. A name may have more than one label."
   type        = list(string)
 
   validation {
-    condition     = length(var.hostnames) > 0 && alltrue([for h in var.hostnames : can(regex("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", h))])
-    error_message = "hostnames must be lower-case DNS labels such as \"argocd\"."
+    condition     = length(var.hostnames) > 0 && alltrue([for h in var.hostnames : can(regex("^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$", h))])
+    error_message = "hostnames must be lower-case DNS names without the domain, such as \"argocd\" or \"dev.shop\"."
   }
 }
 
