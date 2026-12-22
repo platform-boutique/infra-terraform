@@ -63,7 +63,8 @@ gateway_port = 8080
 secrets_parameter_prefix = "/platform-demo"
 
 # ----------------------------------------------------------------------------------------------------------------------------------
-# The database: Multi-AZ RDS for PostgreSQL (not Aurora) for Backstage, in the private subnets, reachable only from the nodes.
+# The database: Multi-AZ RDS for PostgreSQL (not Aurora) for Backstage, in the private subnets, reachable only from the platform nodes.
+# The environments' databases and caches are in data.auto.tfvars; the storage, engine version, backup and protection values below apply to them too.
 # The environment is ephemeral and destroyed on purpose, so it has no deletion protection and takes no final snapshot. A production
 # environment sets database_deletion_protection = true and database_skip_final_snapshot = false (docs/secrets.md).
 database_engine_version            = "17.11"

@@ -9,8 +9,8 @@ output "port" {
 }
 
 output "database_name" {
-  description = "Name of the database."
-  value       = aws_db_instance.this.db_name
+  description = "Database to connect to."
+  value       = local.connection_parameters.database
 }
 
 output "username" {

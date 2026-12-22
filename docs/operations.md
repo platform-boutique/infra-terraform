@@ -12,10 +12,10 @@ work; the pipeline uses its OIDC roles. Turn on MFA for that user, or use IAM Id
 1. `scripts/bootstrap.sh` (once): the state bucket, the OIDC provider and the two roles. It shows the plan and asks. Then set the
    repository variables it prints ([Pipeline](pipeline.md)).
 2. Actions -> **Foundation** (the certificate and the SES domain identity; needs the registered domain's hosted zone).
-3. Actions -> **Deploy**, read the plan on the run page, approve. About 20 minutes: network 2, control plane 10, nodes 5, add-ons 3 (the database builds in parallel).
+3. Actions -> **Deploy**, read the plan on the run page, approve. About 20 minutes: network 2, control plane 10, nodes 5, add-ons 3 (the databases and caches build in parallel).
 
 Order of creation: network, control plane, Gateway API CRDs, Cilium, nodes (they become Ready because Cilium runs
-on them), CoreDNS, EBS CSI, the gp3 StorageClass, Argo CD with the root Application, ALB, DNS; the database is created beside these (it needs only the network and the nodes' security group) and Multi-AZ takes about 10 minutes. If the node group fails to become active, look
+on them), CoreDNS, EBS CSI, the gp3 StorageClass, Argo CD with the root Application, ALB, DNS; the databases and caches are created beside these (they need only the network and the pool security groups) and a Multi-AZ database takes about 10 minutes. If the node group fails to become active, look
 at Cilium first: `kubectl -n kube-system get pods -l k8s-app=cilium` and `kubectl -n kube-system logs ds/cilium`. See also
 [Architecture](architecture.md#risks-of-the-first-deploy-with-these-settings).
 
@@ -93,7 +93,7 @@ the shop and their PersistentVolumeClaims); Kyverno's webhooks and stuck Externa
 remaining PersistentVolumeClaim is deleted and the script waits for the EBS CSI driver to delete the volumes behind them (the `gp3`
 class reclaims with `Delete`); Services of type LoadBalancer, if any, are deleted. Every step has a time limit and falls back to removing
 finalizers, so the destroy cannot hang on Argo CD. Then Terraform uninstalls the Argo CD releases and destroys everything else, the RDS
-instance included. If the list reports EC2 instances launched by Karpenter or EBS volumes of the EBS CSI driver, run `scripts/delete-leftover-volumes.sh`. The EKS secrets key stays "scheduled for deletion" for 7 days; that is normal and free.
+instances and caches included. If the list reports EC2 instances launched by Karpenter or EBS volumes of the EBS CSI driver, run `scripts/delete-leftover-volumes.sh`. The EKS secrets key stays "scheduled for deletion" for 7 days; that is normal and free.
 `stacks/bootstrap` and `stacks/foundation` are never destroyed with the platform.
 
 ### Karpenter's nodes in a destroy
@@ -117,5 +117,5 @@ removed by Karpenter when its EC2NodeClass goes.
 
 ## Costs while it runs
 
-Three NAT gateways, the EKS control plane, the ALB and seven `m`-class Spot instances (3 + 2 `xlarge`, 2 `2xlarge`) plus EBS volumes: about $0.35-0.40 per hour with the old two instances, more now (re-check with the AWS calculator, INFRA-PLAN P0-05), plus roughly $0.07 for the Multi-AZ database (`db.t4g.small`, two instances and gp3 storage). Destroy it
+Three NAT gateways, the EKS control plane, the ALB and seven `m`-class Spot instances (3 + 2 `xlarge`, 2 `2xlarge`) plus EBS volumes: about $0.35-0.40 per hour with the old two instances, more now (re-check with the AWS calculator, INFRA-PLAN P0-05), plus roughly $0.07 per Multi-AZ database (`db.t4g.small`, two instances and gp3 storage; Backstage and prod), less for the single-AZ `db.t4g.micro` of dev and stage, and the three serverless caches (price not verified). An environment's database and cache are switched off by removing its entry from `data_environments`. Destroy it
 when it is not in use; a rebuild takes about 20 minutes. Always on: the state bucket and keys (cents), the hosted zone ($0.50 a month).
