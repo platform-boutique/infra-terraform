@@ -4,8 +4,8 @@ Terraform for the platform-demo AWS environment: a highly available VPC, an EKS 
 worker nodes, a Multi-AZ PostgreSQL database, an ALB that Terraform owns, and HTTPS for `platform-demo.click`. **Every AWS resource is created and destroyed by Terraform; Kubernetes creates none.**
 
 ```
-internet --:443--> ALB (TLS ends here; port 80 redirects; public /24 subnets, 2 zones) --:8080--> nodes (private /24 subnets, 2 zones, Spot) --> Cilium Gateway --> Services
-                                                                  \-- 2 NAT gateways (one per zone) for everything outbound
+internet --:443--> ALB (TLS ends here; port 80 redirects; public /24 subnets, 3 zones) --:8080--> nodes (private /24 subnets, 3 zones, Spot) --> Cilium Gateway --> Services
+                                                                  \-- 3 NAT gateways (one per zone) for everything outbound; S3 through a free gateway endpoint
 ```
 
 | Path | What |

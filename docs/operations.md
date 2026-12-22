@@ -103,5 +103,5 @@ instance included. If the list reports EBS volumes of the EBS CSI driver, run `s
 
 ## Costs while it runs
 
-Two NAT gateways, the EKS control plane, the ALB and two `m`-class Spot instances plus EBS volumes: about $0.35-0.40 per hour, plus roughly $0.07 for the Multi-AZ database (`db.t4g.small`, two instances and gp3 storage). Destroy it
+Three NAT gateways, the EKS control plane, the ALB and two `m`-class Spot instances plus EBS volumes: about $0.35-0.40 per hour, plus roughly $0.07 for the Multi-AZ database (`db.t4g.small`, two instances and gp3 storage). Destroy it
 when it is not in use; a rebuild takes about 20 minutes. Always on: the state bucket and keys (cents), the hosted zone ($0.50 a month).

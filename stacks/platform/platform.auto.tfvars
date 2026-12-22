@@ -4,8 +4,8 @@
 region = "us-east-1"
 name   = "platform-demo"
 
-# Network: two zones, a /24 public and private subnet and a NAT gateway in each. Pods use an overlay, so they take no VPC addresses.
-azs          = ["us-east-1a", "us-east-1b"]
+# Network: three zones, a /24 public and private subnet and a NAT gateway in each. Pods use an overlay, so they take no VPC addresses.
+azs          = ["us-east-1a", "us-east-1b", "us-east-1c"]
 vpc_cidr     = "10.0.0.0/16"
 service_cidr = "172.20.0.0/16"
 pod_cidr     = "10.244.0.0/16"

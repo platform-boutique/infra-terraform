@@ -16,12 +16,15 @@ a zone or a version. Provider versions are pinned exactly in each stack's `versi
 
 ## Network
 
-| | Zone a | Zone b |
-|---|---|---|
-| Public subnet (ALB, NAT gateway) | 10.0.0.0/24 | 10.0.1.0/24 |
-| Private subnet (nodes) | 10.0.10.0/24 | 10.0.11.0/24 |
+| | Zone a | Zone b | Zone c |
+|---|---|---|---|
+| Public subnet (ALB, NAT gateway) | 10.0.0.0/24 | 10.0.1.0/24 | 10.0.2.0/24 |
+| Private subnet (nodes) | 10.0.10.0/24 | 10.0.11.0/24 | 10.0.12.0/24 |
 
-Each private subnet routes outbound traffic through the NAT gateway of its own zone, so the loss of a zone does not cut the other one off.
+Each private subnet routes outbound traffic through the NAT gateway of its own zone, so the loss of a zone does not cut the others off.
+There is one NAT gateway per zone on purpose (INFRA-PLAN I-06): one gateway would be about 0.09 USD per hour cheaper, but a zone outage would
+then cut every private subnet off. There is no switch for it.
+A gateway endpoint for S3 (free) is added to the private route tables, so traffic to S3 (ECR image layers, the observability buckets) does not pass the NAT gateways, which bill per GiB.
 The subnets are carved out of the VPC CIDR with `cidrsubnet`; the module only accepts a VPC CIDR between /8 and /16, so that every subnet is a /24.
 The default security group allows nothing.
 

@@ -1,8 +1,8 @@
 # Terraform: the AWS environment
 
-A highly available platform foundation in `us-east-1`, zones `a` and `b`:
+A highly available platform foundation in `us-east-1`, zones `a`, `b` and `c`:
 
-- **Network:** one VPC (10.0.0.0/16), per zone one public and one private /24 subnet and one NAT gateway.
+- **Network:** one VPC (10.0.0.0/16), per zone one public and one private /24 subnet and one NAT gateway, and a gateway endpoint for S3.
   Only the load balancer (and the NAT gateways) sit in the public subnets.
 - **Cluster:** EKS 1.36 with Cilium as an overlay network (no AWS VPC CNI, no kube-proxy), two Spot nodes with 16 GiB RAM,
   CoreDNS and the EBS CSI driver.

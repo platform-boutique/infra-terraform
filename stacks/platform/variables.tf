@@ -11,7 +11,7 @@ variable "name" {
 }
 
 variable "azs" {
-  description = "Availability zones (high availability: two, one NAT gateway and one subnet pair each)."
+  description = "Availability zones (three: one NAT gateway and one subnet pair each)."
   type        = list(string)
 }
 
