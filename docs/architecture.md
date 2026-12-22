@@ -123,7 +123,7 @@ rules and ingress.
 | `cni.exclusive` | `false` | otherwise Cilium removes Istio's CNI plugin |
 | `bpf.masquerade` | unset (off) | BPF masquerading breaks ambient health checks; check in session 1 |
 | Gateway API | off in Cilium | Istio's gateways take over; only the CRDs are installed here |
-| Operator | 2 replicas on the `platform` pool | nodeSelector and toleration for `node-restriction.kubernetes.io/pool=platform`; the other pools are tainted |
+| Operator | 2 replicas on the `platform` pool | nodeSelector and toleration for `platform.demo/pool=platform`; the other pools are tainted |
 
 There is no encryption or authentication in Cilium: Istio mTLS encrypts what is in the mesh. Traffic outside the mesh is not
 encrypted between nodes, so every namespace that talks must be enrolled. Flow visibility (Hubble) is not installed; for a blocked

@@ -36,9 +36,9 @@ variable "operator_replicas" {
 }
 
 variable "pool_label_key" {
-  description = "Label (and taint) key that marks a node's pool. Kubelets cannot set labels under node-restriction.kubernetes.io/, so a node cannot claim a pool."
+  description = "Label (and taint) key that marks a node's pool (label platform.demo/pool=<pool>, NoSchedule taint with the same key)."
   type        = string
-  default     = "node-restriction.kubernetes.io/pool"
+  default     = "platform.demo/pool"
 }
 
 variable "operator_pool" {
