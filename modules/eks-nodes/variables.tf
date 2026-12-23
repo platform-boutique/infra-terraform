@@ -42,6 +42,11 @@ variable "node_pools" {
   }
 }
 
+variable "cni_release_id" {
+  description = "Id of the CNI's Helm release. It becomes a node label: that reference is what makes the node groups wait for the CNI."
+  type        = string
+}
+
 variable "node_security_group_id" {
   description = "Security group of the nodes (created with the cluster)."
   type        = string

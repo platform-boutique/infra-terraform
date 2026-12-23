@@ -95,6 +95,7 @@ module "eks_nodes" {
   node_security_group_id             = module.eks_cluster.node_security_group_id
   oidc_provider_arn                  = module.eks_cluster.oidc_provider_arn
   oidc_provider                      = module.eks_cluster.oidc_provider
+  cni_release_id                     = module.cilium.release_id # the node groups wait for the CNI through this
 
   vpc_id        = module.network.vpc_id
   capacity_type = var.node_capacity_type
@@ -106,8 +107,6 @@ module "eks_nodes" {
       subnet_ids     = [for az in p.azs : module.network.private_subnet_ids[index(var.azs, az)]]
     }
   }
-
-  depends_on = [module.cilium]
 }
 
 # 3b. The AWS side of Karpenter: controller role, node role and access entry, interruption queue. The controller and its NodePools come

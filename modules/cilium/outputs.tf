@@ -1,4 +1,4 @@
-output "release_name" {
-  description = "Name of the Helm release (the nodes module waits for it)."
-  value       = helm_release.cilium.name
+output "release_id" {
+  description = "Id of the Helm release, known once it is installed. The nodes module puts it on the node groups, which makes them wait for it."
+  value       = helm_release.cilium.id
 }
