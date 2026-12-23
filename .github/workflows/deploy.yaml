@@ -3,7 +3,8 @@ name: Deploy
 # Builds or updates the platform. One run, three steps:
 #   Plan    plans and saves the plan; changes nothing. The run page shows your reason and what would change.
 #   Review  checks the saved plan belongs to this commit and shows it again.
-#   Apply   waits for the approval of the reviewer of the "production" environment, then applies exactly that plan.
+#   Apply   waits for the approval of the reviewer of the "production" environment, then applies exactly that plan, then waits until
+#           everything Argo CD deploys is Healthy (scripts/deploy-verify.sh): a green run means a working platform.
 # Started by hand (Actions -> Deploy -> Run workflow) with a reason. A run with nothing to change asks for no approval.
 run-name: "Deploy: ${{ inputs.reason }}"
 
@@ -48,3 +49,4 @@ jobs:
       role_to_assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
       plan_id: ${{ needs.plan.outputs.plan_id }}
       environment: production
+      post_apply_script: scripts/deploy-verify.sh
