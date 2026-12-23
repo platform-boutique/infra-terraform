@@ -54,7 +54,7 @@ resource "aws_vpc_security_group_ingress_rule" "https_internal" {
   count = length(var.internal_cidrs)
 
   security_group_id = aws_security_group.alb.id
-  description       = "HTTPS from the platform's own NAT gateway ${count.index}"
+  description       = "HTTPS from the platform NAT gateway ${count.index}"
   cidr_ipv4         = var.internal_cidrs[count.index]
   from_port         = 443
   to_port           = 443

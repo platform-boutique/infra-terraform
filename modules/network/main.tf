@@ -69,7 +69,7 @@ resource "aws_security_group" "interface_endpoints" {
 
 resource "aws_vpc_security_group_ingress_rule" "interface_endpoints_https" {
   security_group_id = aws_security_group.interface_endpoints.id
-  description       = "HTTPS from the VPC (pods leave the cluster with their node's address)"
+  description       = "HTTPS from the VPC (pods leave the cluster with the node address)"
   cidr_ipv4         = var.cidr
   ip_protocol       = "tcp"
   from_port         = 443

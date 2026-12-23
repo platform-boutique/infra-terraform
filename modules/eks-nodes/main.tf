@@ -141,14 +141,7 @@ module "node_group" {
   tags = var.tags
 }
 
-# With access entries (no aws-auth ConfigMap) the node role has to be registered explicitly, or its nodes cannot join.
-resource "aws_eks_access_entry" "nodes" {
-  for_each = var.node_pools
-
-  cluster_name  = var.cluster_name
-  principal_arn = module.node_group[each.key].iam_role_arn
-  type          = "EC2_LINUX"
-}
+# No access entry for the node roles here: EKS creates one itself for every managed node group (a second one is refused, HTTP 409).
 
 # --- Add-ons that need nodes ------------------------------------------------------------------------------------------------
 resource "aws_eks_addon" "coredns" {
