@@ -128,6 +128,9 @@ resource "helm_release" "argocd" {
       params = {
         # TLS ends at the ALB; the ingress gateway talks plain HTTP to the server inside the cluster.
         "server.insecure" = true
+        # As in gitops/argocd/values.yaml, from the first controller on: compared client-side, objects whose fields the API server
+        # fills in (CRDs among them) show as OutOfSync.
+        "controller.diff.server.side" = true
       }
       cm = {
         url = "https://${var.hostname}"
