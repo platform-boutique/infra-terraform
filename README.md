@@ -5,7 +5,8 @@ node pools (prod, nonprod, platform), a PostgreSQL database and a Valkey cache p
 
 ```
 internet --:443--> ALB (TLS ends here; port 80 redirects; public /24 subnets, 3 zones) --node port--> nodes (private /24 subnets, 3 zones, Spot) --> Istio gateway (prod, other) --> Services
-                                                                  \-- 3 NAT gateways (one per zone) for everything outbound; S3 through a free gateway endpoint
+                                                                  \-- 3 NAT gateways (one per zone) for everything outbound; S3 through a free gateway endpoint;
+                                                                      STS and the SES API through interface endpoints (paid per hour)
 ```
 
 | Path | What |
