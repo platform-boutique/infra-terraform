@@ -158,6 +158,10 @@ resource "helm_release" "argocd" {
         # Same as gitops/argocd/values.yaml: no local accounts. Git switches it off in any case, so enabling it here is only a window
         # between the install and the first sync (minutes) in which the initial admin password exists: see argocd_admin_enabled.
         "admin.enabled" = tostring(var.admin_enabled)
+
+        # Argo CD has no health for Applications, so the waves of the first sync would not wait for one another (F-07). The same text as
+        # in gitops/argocd/values.yaml, which takes over once the root Application has synced.
+        "resource.customizations.health.argoproj.io_Application" = file("${path.module}/application-health.lua")
       }
     }
 
