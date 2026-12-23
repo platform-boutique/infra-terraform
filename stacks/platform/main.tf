@@ -95,6 +95,7 @@ module "eks_nodes" {
   node_security_group_id             = module.eks_cluster.node_security_group_id
   oidc_provider_arn                  = module.eks_cluster.oidc_provider_arn
   oidc_provider                      = module.eks_cluster.oidc_provider
+  cni_release_id                     = module.cilium.release_id # the node groups wait for the CNI through this
 
   vpc_id        = module.network.vpc_id
   capacity_type = var.node_capacity_type
@@ -106,20 +107,17 @@ module "eks_nodes" {
       subnet_ids     = [for az in p.azs : module.network.private_subnet_ids[index(var.azs, az)]]
     }
   }
-
-  depends_on = [module.cilium]
 }
 
-# 3b. The AWS side of Karpenter: controller role, node role and access entry, interruption queue, discovery tag on the node security
-#     group. The controller and its NodePools come from Git. Independent of the nodes, so it is created beside them.
+# 3b. The AWS side of Karpenter: controller role, node role and access entry, interruption queue. The controller and its NodePools come
+#     from Git. Independent of the nodes, so it is created beside them.
 module "karpenter" {
   source = "../../modules/karpenter"
 
-  cluster_name           = module.eks_cluster.name
-  oidc_provider_arn      = module.eks_cluster.oidc_provider_arn
-  oidc_provider          = module.eks_cluster.oidc_provider
-  service_account        = var.karpenter_service_account
-  node_security_group_id = module.eks_cluster.node_security_group_id
+  cluster_name      = module.eks_cluster.name
+  oidc_provider_arn = module.eks_cluster.oidc_provider_arn
+  oidc_provider     = module.eks_cluster.oidc_provider
+  service_account   = var.karpenter_service_account
 }
 
 # The domain's hosted zone (created by AWS when the domain was registered) and its certificate (stacks/foundation): looked up, never
@@ -316,11 +314,19 @@ module "argocd_bootstrap" {
   load_balancer_controller_role_arn        = module.load_balancer_controller_role.role_arn
   karpenter_service_account                = module.karpenter.service_account
   karpenter_role_arn                       = module.karpenter.controller_role_arn
+  email_service_account                    = var.email_service_account
+  email_service_role_arn                   = module.email_service_role.role_arn
   observability_service_accounts           = var.observability_service_accounts
   observability_role_arns                  = { for stack, role in module.observability_role : stack => role.role_arn }
 
-  # Nodes Ready, Cilium running, CoreDNS and the EBS CSI driver installed, the default StorageClass in place.
-  depends_on = [module.cilium, module.eks_nodes, module.storage_class]
+  # Nodes Ready, Cilium running, CoreDNS and the EBS CSI driver installed, the default StorageClass in place. And everything in AWS that
+  # Argo CD's first sync reads or uses: the inputs above are role ARNs, which exist before the roles' policies, the parameters, the
+  # secrets and the databases do. The module has no data source, so this wait postpones no lookup to the apply.
+  depends_on = [
+    module.cilium, module.eks_nodes, module.storage_class,
+    module.secrets_access, module.database, module.environment_database, module.environment_cache,
+    module.alb, module.karpenter, module.load_balancer_controller_role, module.observability_role, module.email_service_role,
+  ]
 }
 
 # END section: storage class and Argo CD bootstrap

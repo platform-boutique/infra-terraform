@@ -63,6 +63,16 @@ variable "karpenter_role_arn" {
   type        = string
 }
 
+variable "email_service_account" {
+  description = "namespace/name of prod email-service's service account. Terraform creates it with the IAM role annotation; the chart in Git must use it with serviceAccount.create=false and serviceAccount.name set to the same name."
+  type        = string
+}
+
+variable "email_service_role_arn" {
+  description = "ARN of the IAM role (stacks/platform) that may send through SES, which that service account is annotated with. Never committed to Git: the account id is in it."
+  type        = string
+}
+
 variable "observability_service_accounts" {
   description = "Per observability stack (stage, prod): the service accounts (namespace/name) of its backends. Terraform creates them and their namespaces; the charts in Git must use them with serviceAccount.create=false."
   type        = map(list(string))

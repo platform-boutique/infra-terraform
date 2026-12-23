@@ -8,10 +8,10 @@
 #   Terraform (this module)                              Git (platform-demo-helm, gitops/)
 #   -----------------------                              ---------------------------------
 #   namespaces argocd, external-secrets, karpenter,      apps/: projects, ApplicationSets, Kyverno, policies ...
-#     stage-monitoring, prod-monitoring
+#     stage-monitoring, prod-monitoring, prod-email-service
 #   ServiceAccount external-secrets/external-secrets  -> apps/ (External Secrets Operator, serviceAccount.create=false)
 #   ServiceAccounts of the LB Controller, Karpenter,  -> their charts, serviceAccount.create=false
-#     observability backends, the environments' SecretStores (external-secrets-<env>)
+#     observability backends, the environments' SecretStores (external-secrets-<env>), prod email-service
 #   helm release argocd (minimal bootstrap values)       apps/application-argocd.yaml: Argo CD manages itself
 #   helm release argocd-root (AppProject + root app) ->  the root app syncs apps/
 #
@@ -36,6 +36,7 @@ locals {
     {
       (var.load_balancer_controller_service_account) = var.load_balancer_controller_role_arn
       (var.karpenter_service_account)                = var.karpenter_role_arn
+      (var.email_service_account)                    = var.email_service_role_arn
     },
     var.external_secrets_environment_role_arns,
     merge([for stack, accounts in var.observability_service_accounts : { for a in accounts : a => var.observability_role_arns[stack] }]...),
@@ -46,8 +47,8 @@ locals {
 # --- Namespaces and the service accounts with IAM roles ----------------------------------------------------------------------------
 # Created here and not by Argo CD for two reasons:
 #  - a service account carries its IAM role's ARN (eks.amazonaws.com/role-arn), which contains the AWS account id and is only known to
-#    Terraform. Git is public and never holds it: the External Secrets, Load Balancer Controller, Karpenter and observability
-#    charts in Git run with serviceAccount.create=false and simply use these accounts,
+#    Terraform. Git is public and never holds it: the External Secrets, Load Balancer Controller, Karpenter, observability and
+#    email-service charts in Git run with serviceAccount.create=false and simply use these accounts,
 #  - the Pod Security labels are in place before the first pod is created.
 # The Argo CD Applications may still use CreateNamespace/managedNamespaceMetadata on these namespaces: the labels are identical.
 # Released in kube-system (a namespace that Helm does not manage), so that uninstalling the release can delete the namespaces it created.
@@ -122,12 +123,35 @@ resource "helm_release" "argocd" {
         { key = "platform.demo/pool", operator = "Equal", value = "platform", effect = "NoSchedule" },
         { key = "cni.istio.io/not-ready", operator = "Exists", effect = "NoSchedule" },
       ]
+
+      # The chart's NetworkPolicy for the server admits every pod (`ingress: [{}]`), and allow rules add up, so it cancels the Cilium
+      # policy that Git installs. The chart creates a component's policy when this OR the component's own switch is on: off here, on
+      # below for every other component, off for the server (its default).
+      networkPolicy = {
+        create = false
+      }
+    }
+
+    controller = {
+      networkPolicy = { create = true }
+    }
+    repoServer = {
+      networkPolicy = { create = true }
+    }
+    applicationSet = {
+      networkPolicy = { create = true }
+    }
+    redis = {
+      networkPolicy = { create = true }
     }
 
     configs = {
       params = {
         # TLS ends at the ALB; the ingress gateway talks plain HTTP to the server inside the cluster.
         "server.insecure" = true
+        # As in gitops/argocd/values.yaml, from the first controller on: compared client-side, objects whose fields the API server
+        # fills in (CRDs among them) show as OutOfSync.
+        "controller.diff.server.side" = true
       }
       cm = {
         url = "https://${var.hostname}"
@@ -135,6 +159,10 @@ resource "helm_release" "argocd" {
         # Same as gitops/argocd/values.yaml: no local accounts. Git switches it off in any case, so enabling it here is only a window
         # between the install and the first sync (minutes) in which the initial admin password exists: see argocd_admin_enabled.
         "admin.enabled" = tostring(var.admin_enabled)
+
+        # Argo CD has no health for Applications, so the waves of the first sync would not wait for one another (F-07). The same text as
+        # in gitops/argocd/values.yaml, which takes over once the root Application has synced.
+        "resource.customizations.health.argoproj.io_Application" = file("${path.module}/application-health.lua")
       }
     }
 

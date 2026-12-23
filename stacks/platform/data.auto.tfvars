@@ -12,5 +12,6 @@ environment_database_username = "postgres"
 
 valkey_major_engine_version = "8"
 # What cart-service needs (tested on a local Valkey cluster, not on ElastiCache): without cluster|nodes most writes fail.
-valkey_access_string    = "on ~* +@read +@write +@connection -@dangerous +info +cluster|nodes"
+# Written the way AWS stores it: it adds -@all after the keys itself, and without it here every Deploy "changes" the user (minutes).
+valkey_access_string    = "on ~* -@all +@read +@write +@connection -@dangerous +info +cluster|nodes"
 valkey_password_version = 1

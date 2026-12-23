@@ -23,11 +23,6 @@ variable "service_account" {
   }
 }
 
-variable "node_security_group_id" {
-  description = "Security group of the nodes (created with the cluster). Karpenter's nodes get it, found by the discovery tag, so they reach and are reached by the managed nodes."
-  type        = string
-}
-
 variable "tags" {
   description = "Tags added to every resource."
   type        = map(string)
