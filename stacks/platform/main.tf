@@ -318,8 +318,14 @@ module "argocd_bootstrap" {
   observability_service_accounts           = var.observability_service_accounts
   observability_role_arns                  = { for stack, role in module.observability_role : stack => role.role_arn }
 
-  # Nodes Ready, Cilium running, CoreDNS and the EBS CSI driver installed, the default StorageClass in place.
-  depends_on = [module.cilium, module.eks_nodes, module.storage_class]
+  # Nodes Ready, Cilium running, CoreDNS and the EBS CSI driver installed, the default StorageClass in place. And everything in AWS that
+  # Argo CD's first sync reads or uses: the inputs above are role ARNs, which exist before the roles' policies, the parameters, the
+  # secrets and the databases do. The module has no data source, so this wait postpones no lookup to the apply.
+  depends_on = [
+    module.cilium, module.eks_nodes, module.storage_class,
+    module.secrets_access, module.database, module.environment_database, module.environment_cache,
+    module.alb, module.karpenter, module.load_balancer_controller_role, module.observability_role,
+  ]
 }
 
 # END section: storage class and Argo CD bootstrap
