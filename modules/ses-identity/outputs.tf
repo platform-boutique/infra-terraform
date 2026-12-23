@@ -1,5 +1,5 @@
 output "identity_arn" {
-  description = "ARN of the domain identity: the only resource a sender's policy needs to name."
+  description = "ARN of the domain identity."
   value       = aws_sesv2_email_identity.this.arn
 }
 

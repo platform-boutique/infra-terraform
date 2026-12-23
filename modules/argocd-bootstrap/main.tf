@@ -8,10 +8,11 @@
 #   Terraform (this module)                              Git (platform-demo-helm, gitops/)
 #   -----------------------                              ---------------------------------
 #   namespaces argocd, external-secrets, karpenter,      apps/: projects, ApplicationSets, Kyverno, policies ...
-#     stage-monitoring, prod-monitoring, prod-email-service
+#     stage-monitoring, prod-monitoring, monitoring,
+#     prod-email-service
 #   ServiceAccount external-secrets/external-secrets  -> apps/ (External Secrets Operator, serviceAccount.create=false)
 #   ServiceAccounts of the LB Controller, Karpenter,  -> their charts, serviceAccount.create=false
-#     observability backends, the environments' SecretStores (external-secrets-<env>), prod email-service
+#     observability backends, Grafana, the environments' SecretStores (external-secrets-<env>), prod email-service
 #   helm release argocd (minimal bootstrap values)       apps/application-argocd.yaml: Argo CD manages itself
 #   helm release argocd-root (AppProject + root app) ->  the root app syncs apps/
 #
@@ -37,6 +38,7 @@ locals {
       (var.load_balancer_controller_service_account) = var.load_balancer_controller_role_arn
       (var.karpenter_service_account)                = var.karpenter_role_arn
       (var.email_service_account)                    = var.email_service_role_arn
+      (var.grafana_service_account)                  = var.grafana_role_arn
     },
     var.external_secrets_environment_role_arns,
     merge([for stack, accounts in var.observability_service_accounts : { for a in accounts : a => var.observability_role_arns[stack] }]...),

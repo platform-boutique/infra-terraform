@@ -50,8 +50,8 @@ network -> eks-cluster (control plane, access entries)
         -> eks-nodes (Spot nodes Ready, CoreDNS, EBS CSI)
         -> storage-class (gp3 default, gp2 demoted)
         -> argocd-bootstrap
-             namespaces argocd, external-secrets, karpenter, stage- and prod-monitoring, prod-email-service
-             ServiceAccounts with IAM role annotations: External Secrets, LB Controller, Karpenter, observability, email-service
+             namespaces argocd, external-secrets, karpenter, stage- and prod-monitoring, monitoring, prod-email-service
+             ServiceAccounts with IAM role annotations: External Secrets, LB Controller, Karpenter, observability, Grafana, email-service
              helm release "argocd"       minimal values, bootstrap only
              helm release "argocd-root"  AppProject platform-admin + Application platform-root ---> platform-root syncs gitops/apps
         -> alb, dns (independent of the above)                                                          |
@@ -80,15 +80,15 @@ Terraform out of the way:
   up- or downgrade.
 - The AppProject `platform-admin` exists twice on purpose: Terraform's copy lets the root Application start, the copy in Git
   (`appproject-platform-admin.yaml`) is the reviewed one. Keep them identical.
-- The namespaces `argocd`, `external-secrets`, `karpenter`, `stage-monitoring`, `prod-monitoring` and `prod-email-service` and those service accounts are Terraform's; the `CreateNamespace` /
+- The namespaces `argocd`, `external-secrets`, `karpenter`, `stage-monitoring`, `prod-monitoring`, `monitoring` and `prod-email-service` and those service accounts are Terraform's; the `CreateNamespace` /
   `managedNamespaceMetadata` of Argo CD's Applications set the same labels.
 - On destroy `scripts/destroy-prepare.sh` removes the Applications first (without letting Argo CD prune itself), then Terraform
   uninstalls both releases.
 
 **Why these service accounts are created here.** An `eks.amazonaws.com/role-arn` annotation contains the AWS account id,
 which must not be in a public Git repository. The charts in Git run with `serviceAccount.create=false`:
-`external-secrets/external-secrets`, `kube-system/aws-load-balancer-controller`, `karpenter/karpenter`, the environments' `external-secrets/external-secrets-<env>`, prod's `prod-email-service/email-service` (`email_service_account`) and the observability backends'
-(`observability_service_accounts`). The platform tenant's role in `secrets_access` trusts exactly `external-secrets/external-secrets` (`external_secrets_service_account`). The other tenants' roles trust `external-secrets/external-secrets-<env>` (see [Secrets](secrets.md#one-role-per-tenant)).
+`external-secrets/external-secrets`, `kube-system/aws-load-balancer-controller`, `karpenter/karpenter`, the environments' `external-secrets/external-secrets-<env>`, prod's `prod-email-service/email-service` (`email_service_account`) the observability backends'
+(`observability_service_accounts`) and Grafana's (`grafana_service_account`). The platform tenant's role in `secrets_access` trusts exactly `external-secrets/external-secrets` (`external_secrets_service_account`). The other tenants' roles trust `external-secrets/external-secrets-<env>` (see [Secrets](secrets.md#one-role-per-tenant)).
 
 **Argo CD is reached only through the Gateway.** Its Service is `ClusterIP`; there is no `LoadBalancer` and no Ingress, so Kubernetes
 creates no AWS resource. `https://argocd.platform-demo.click` works once Git has created the Gateway and the HTTPRoute (`argocd` is in
@@ -240,8 +240,7 @@ Secrets are encrypted with a customer-managed KMS key. The control plane logs (a
 
 ## Databases
 
-**RDS for PostgreSQL** (not Aurora), `modules/database`, up to four instances (until stage and prod are deployed, INFRA-PLAN P6, only
-Backstage's and dev's are switched on):
+**RDS for PostgreSQL** (not Aurora), `modules/database`, four instances:
 
 | Instance | Used by | Class | Multi-AZ | 5432 from the pool |
 |---|---|---|---|---|

@@ -95,7 +95,8 @@ what uses a controller before the controller, so that each one cleans up after i
 1. The root Application, the layers, the ApplicationSets and the self-managing `argocd` Application are removed **without** what they
    deployed. From here nothing puts anything back.
 2. Argo CD deletes the other Applications with all they deployed, group by group: the shop; Kafka and the database jobs; gateways,
-   sign-in, portal and observability; Karpenter's node pools.
+   sign-in, portal and observability; Karpenter's node pools. Before the third group, what the observability backends still hold in
+   memory is written to S3: Mimir and Loki by their flush call (four lines `flushed` in the log), Tempo by waiting 75 seconds for it.
 3. Karpenter's nodes (see below).
 4. Policies and External Secrets' objects; the operators; Kyverno and its webhooks; the mesh and the rest.
 5. Every remaining PersistentVolumeClaim is deleted, after whatever still uses it, and the script waits for the EBS CSI driver to delete
@@ -127,5 +128,5 @@ the launch templates Karpenter made (they cost nothing; Karpenter removes them w
 
 ## Costs while it runs
 
-Three NAT gateways, the EKS control plane, the ALB and seven `m`-class Spot instances (3 + 2 `xlarge`, 2 `2xlarge`) plus EBS volumes: about $0.35-0.40 per hour with the old two instances, more now (re-check with the AWS calculator, INFRA-PLAN P0-05), plus roughly $0.07 per Multi-AZ database (`db.t4g.small`, two instances and gp3 storage; today Backstage's, later prod's too), less for dev's single-AZ `db.t4g.micro`, and dev's serverless cache (price not verified). stage's and prod's database and cache are off until their entries in `data_environments` are uncommented. Destroy it
+Three NAT gateways, the EKS control plane, the ALB and seven `m`-class Spot instances (3 + 2 `xlarge`, 2 `2xlarge`) plus EBS volumes: about $0.35-0.40 per hour with the old two instances, more now (re-check with the AWS calculator, INFRA-PLAN P0-05), plus roughly $0.07 per Multi-AZ database (`db.t4g.small`, two instances and gp3 storage; Backstage's and prod's), less for dev's and stage's single-AZ `db.t4g.micro`, and the three environments' serverless caches (price not verified). Commenting out an entry of `data_environments` switches that environment's database and cache off. Destroy it
 when it is not in use; a rebuild takes about 20 minutes. Always on: the state bucket and keys (cents), the hosted zone ($0.50 a month).

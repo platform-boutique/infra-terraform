@@ -5,6 +5,7 @@
 #
 # What lives in the cluster, and who removes it:
 #   - everything Git deployed (Kyverno, External Secrets, the shop ...): this script, through Argo CD, users before their controllers,
+#   - what the observability backends still hold in memory: this script flushes it to S3 once the shop is gone, before it deletes them,
 #   - the instances Karpenter launched (they are not in the Terraform state and keep billing): this script, while Karpenter still runs
 #     and before anything removes Karpenter itself,
 #   - Argo CD's and the root Application's Helm releases, the namespaces, the StorageClass: Terraform, after this script,
@@ -13,7 +14,8 @@
 # Never hangs: every kubectl call has a timeout, every wait a limit, and what is still stuck afterwards (Argo CD finalizers, custom
 # resources whose controller is already gone) has its finalizers removed. Whatever cannot be removed is reported by destroy-verify.sh.
 # The waits add up to less than 50 minutes even if every one of them runs out: terraform destroy (about 10) still fits into the one hour
-# of the AWS session.
+# of the AWS session. Minutes: Argo CD's controller 2, ApplicationSets 2, application groups 15, flush 7, Karpenter 5 + 5,
+# EC2NodeClasses 2, claims and volumes 10. A new or longer wait has to fit into this.
 set -uo pipefail
 
 cluster="$(terraform -chdir="$WORKING_DIRECTORY" output -raw cluster_name 2>/dev/null || true)"
@@ -39,6 +41,29 @@ strip_finalizers() {
   fi
 }
 
+# Writes what the observability backends still hold in memory to S3 (INFRA-PLAN OB-8): their volumes go with the cluster, the buckets stay.
+# Called when the shop is gone, so nothing new arrives. Tempo has no flush call: it writes finished traces to S3 by itself within a
+# minute. Pyroscope writes at once. A failure costs the last two hours of that signal, not the destroy.
+flush_observability() {
+  local ns target svc port path pid code
+  step "Observability: flush to S3"
+  for ns in stage-monitoring prod-monitoring; do
+    for target in "mimir 8080 /ingester/flush?wait=true" "loki 3100 /flush"; do
+      read -r svc port path <<< "$target"
+      kc -n "$ns" get svc "$svc" > /dev/null 2>&1 || continue
+      kubectl -n "$ns" port-forward "svc/$svc" "13100:$port" > /dev/null 2>&1 &
+      pid=$!
+      # The retries cover the seconds until the port-forward listens.
+      code="$(curl -s -o /dev/null -w '%{http_code}' -X POST --retry 15 --retry-delay 1 --retry-connrefused --max-time 45 --retry-max-time 45 "http://127.0.0.1:13100$path")"
+      kill "$pid" 2> /dev/null
+      wait "$pid" 2> /dev/null
+      if [ "$code" = 204 ]; then echo "$ns/$svc: flushed"; else echo "::warning::$ns/$svc was not flushed (HTTP $code): its last two hours may be missing after the next Deploy."; fi
+    done
+  done
+  sleep "${TRACES_FLUSH_SECONDS:-75}" # Tempo; Loki's flush also goes on after its answer
+  endstep
+}
+
 # Best effort from here: whatever cannot be removed is reported by destroy-verify.sh.
 
 # --- 1. Argo CD: what uses a controller -------------------------------------------------------------------------------------------
@@ -47,7 +72,8 @@ strip_finalizers() {
 # a controller goes before the controller (sections 1 to 3). Deleting all of them at once is what left finalizers to force in session 1.
 #  a. Take the containers away without touching what is in them: platform-root, the layers, the ApplicationSets and `argocd` (it must
 #     stay up to do the rest). From here nothing re-creates an Application, and each one left still has its own resources.
-#  b. Delete the Applications group by group and wait for each group. The AppProjects stay: Argo CD needs them to delete.
+#  b. Delete the Applications group by group and wait for each group. The AppProjects stay: Argo CD needs them to delete. Before the
+#     observability stacks' group, their memory is written to S3 (flush_observability).
 #     Argo CD does not start on a deletion while a sync of that Application runs or waits to be retried, so such a sync is ended.
 #  c. Only what is still there after the time limit gets its finalizer removed, and the run says so.
 group_wait_seconds="${GROUP_WAIT_SECONDS:-300}"
@@ -123,7 +149,8 @@ if kc get ns argocd > /dev/null 2>&1 && kc get crd applications.argoproj.io > /d
   shop="$(kc -n argocd get applications.argoproj.io -l platform.demo/kind=workload -o name 2> /dev/null | sed 's#.*/##' | paste -sd '|')"
   [ -z "$shop" ] || remove_group "the shop" "$shop"
   remove_group "Kafka and the database jobs" '.*-kafka|.*-db-bootstrap'
-  remove_group "gateways, sign-in, portal, observability" 'platform-gateway|dex|backstage|.*-observability'
+  flush_observability
+  remove_group "gateways, sign-in, portal, observability" 'platform-gateway|dex|backstage|grafana|grafana-dashboards|node-collector|.*-observability'
   remove_group "Karpenter's node pools" 'karpenter-nodes'
 fi
 
@@ -168,7 +195,7 @@ if [ -n "${instances// /}" ]; then
   # shellcheck disable=SC2086 # instance ids are separated by single spaces on purpose
   aws ec2 terminate-instances --region "$AWS_REGION" --instance-ids $instances > /dev/null || true
   # shellcheck disable=SC2086
-  aws ec2 wait instance-terminated --region "$AWS_REGION" --instance-ids $instances || true
+  timeout 5m aws ec2 wait instance-terminated --region "$AWS_REGION" --instance-ids $instances || true
 fi
 
 if kc get crd ec2nodeclasses.karpenter.k8s.aws > /dev/null 2>&1; then
