@@ -53,3 +53,38 @@ resource "aws_vpc_endpoint" "s3" {
 
   tags = merge(var.tags, { Name = "${var.name}-s3" })
 }
+
+# Interface endpoints (INFRA-PLAN I-10): the pods reach these AWS APIs inside the VPC instead of through the NAT gateways. Billed per hour
+# and per zone. Private DNS points the endpoint's own host name at it:
+#   sts    sts.<region>.amazonaws.com, the usual name (the sign-in of service accounts): clients need nothing.
+#   email  email.<region>.api.aws, NOT the SDK's default email.<region>.amazonaws.com: the client of the SES API must be told to use it
+#          (AWS_ENDPOINT_URL_SESV2).
+resource "aws_security_group" "interface_endpoints" {
+  name        = "${var.name}-interface-endpoints"
+  description = "HTTPS from inside the VPC to the interface endpoints"
+  vpc_id      = module.vpc.vpc_id
+
+  tags = merge(var.tags, { Name = "${var.name}-interface-endpoints" })
+}
+
+resource "aws_vpc_security_group_ingress_rule" "interface_endpoints_https" {
+  security_group_id = aws_security_group.interface_endpoints.id
+  description       = "HTTPS from the VPC (pods leave the cluster with their node's address)"
+  cidr_ipv4         = var.cidr
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+}
+
+resource "aws_vpc_endpoint" "interface" {
+  for_each = toset(["email", "sts"])
+
+  vpc_id              = module.vpc.vpc_id
+  service_name        = "com.amazonaws.${data.aws_region.current.region}.${each.key}"
+  vpc_endpoint_type   = "Interface"
+  subnet_ids          = module.vpc.private_subnets
+  security_group_ids  = [aws_security_group.interface_endpoints.id]
+  private_dns_enabled = true
+
+  tags = merge(var.tags, { Name = "${var.name}-${each.key}" })
+}
