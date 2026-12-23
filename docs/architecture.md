@@ -149,7 +149,7 @@ Stage and prod each get their own observability stack (INFRA-PLAN OB-8). Their d
 
 - **Buckets** (`stacks/foundation`, `modules/observability-buckets`): one per stack and backend, `platform-demo-obs-<stack>-<backend>-7211f98b`
   for the backends `mimir-blocks`, `mimir-ruler`, `mimir-alertmanager`, `loki`, `tempo` and `pyroscope` (12 buckets). Encrypted (SSE-S3),
-  all public access blocked, TLS only, no versioning. Objects expire after **14 days** (`observability_expiry_days`): the backends keep 7 days
+  all public access blocked, TLS only, no versioning. Objects expire after **5 days** (`observability_expiry_days`): the backends keep 3 days
   themselves, the bucket rule is the safety net while the cluster is off.
 - **Roles** (`stacks/platform`): one IAM role per stack, `<cluster>-observability-<stack>`, that read and write only that stack's buckets. They
   live in the platform stack because they trust the cluster's OIDC provider, which is new on every build. The service accounts they trust are
