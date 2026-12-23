@@ -108,5 +108,9 @@ module "eks" {
     }
   }
 
+  # Karpenter's EC2NodeClass selects the group by this tag, so its nodes reach and are reached by the managed ones. It is set here, by the
+  # module that owns the group's tags: a separate aws_ec2_tag is removed again by the next apply.
+  node_security_group_tags = { "karpenter.sh/discovery" = var.name }
+
   tags = var.tags
 }

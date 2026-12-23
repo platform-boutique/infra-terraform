@@ -93,8 +93,12 @@ module "node_group" {
     }
   }
 
+  # platform.demo/cni names the CNI's release. Nodes are not Ready without the CNI, and this reference makes the node group, and only it,
+  # wait for it: a depends_on on the whole module postponed every lookup in it to the apply, which replaced the nodes' role attachments
+  # (F-02).
   labels = {
     (local.pool_label_key) = each.key
+    "platform.demo/cni"    = var.cni_release_id
   }
 
   taints = {
