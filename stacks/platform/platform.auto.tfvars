@@ -27,6 +27,8 @@ api_allowed_cidrs = ["0.0.0.0/0"]
 admin_role_names  = ["platform-demo-github-apply"]
 admin_user_names  = ["terraform-platform"]
 viewer_role_names = ["platform-demo-github-plan"]
+# The roles developer, operator and viewer (access.tf) carry the groups <prefix>:<role>. The GitHub organisation, as in chart cluster-bootstrap.
+access_group_prefix = "platform-boutique"
 
 log_retention_days = 7
 

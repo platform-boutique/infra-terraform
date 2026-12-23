@@ -71,6 +71,42 @@ $(terraform output -raw kubeconfig_command) && kubectl get nodes
 
 Your user gets cluster-admin if it is listed in `admin_user_names` in `platform.auto.tfvars`.
 
+## Kubernetes access roles
+
+Besides being cluster-admin as themselves, the users of `admin_user_names` can sign in with less, through three IAM roles
+(`stacks/platform/access.tf`). A role has no AWS permission: its EKS access entry puts it in a Kubernetes group, and the role bindings of
+that group (chart `cluster-bootstrap` of the Helm repository) are all it may do. Whoever may assume a role has it; GitHub teams are not read.
+
+| IAM role (Kubernetes group) | dev | stage | prod | Platform namespaces, cluster objects |
+|---|---|---|---|---|
+| `platform-demo-developer` (`platform-boutique:developer`) | read, logs, delete pods, exec | read, logs | read | nothing |
+| `platform-demo-operator` (`platform-boutique:operator`) | read | read, logs, delete pods | read, logs, delete pods | nothing |
+| `platform-demo-viewer` (`platform-boutique:viewer`) | read | read | read | read |
+
+"Read" leaves out Secrets and pod logs. developer and operator reach the service, Kafka and waypoint namespaces of the environments only,
+so they always name one (`-n dev-frontend`); `get pods -A` is refused.
+
+One kubeconfig context per role. `--user-alias` is needed: without it all of them, and your own context, share the one user entry named
+after the cluster, and everything signs in as whichever was written last.
+
+```bash
+account="$(aws sts get-caller-identity --query Account --output text)"
+for role in developer operator viewer; do
+  aws eks update-kubeconfig --name platform-demo --region us-east-1 --role-arn "arn:aws:iam::$account:role/platform-demo-$role" \
+    --alias "platform-demo-$role" --user-alias "platform-demo-$role"
+done
+aws eks update-kubeconfig --name platform-demo --region us-east-1   # back to yourself: each call makes its context the current one
+```
+
+Check what each one may do (`auth whoami` shows the group it signed in with):
+
+```bash
+kubectl --context platform-demo-developer auth whoami
+kubectl --context platform-demo-developer -n dev-frontend auth can-i create pods --subresource=exec   # yes; in stage-frontend: no
+kubectl --context platform-demo-operator -n prod-frontend auth can-i delete pods                      # yes; in dev-frontend: no
+kubectl --context platform-demo-viewer get pods -A                                                    # works; get secrets -A: refused
+```
+
 ## Changing things
 
 - **Your IP changed:** update the repository variable `ALB_ALLOWED_CIDRS` (and your `local.auto.tfvars`), then plan and apply.

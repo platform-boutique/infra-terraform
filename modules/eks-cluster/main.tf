@@ -54,6 +54,13 @@ module "eks" {
         }
       }
     },
+    # A Kubernetes group and no access policy: all these may do is what the cluster's role bindings give that group.
+    {
+      for label, p in var.group_principals : label => {
+        principal_arn     = p.principal_arn
+        kubernetes_groups = [p.group]
+      }
+    },
   )
 
   # IAM roles for service accounts (the EBS CSI driver uses one).

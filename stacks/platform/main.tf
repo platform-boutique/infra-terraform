@@ -66,7 +66,10 @@ module "eks_cluster" {
   service_cidr          = var.service_cidr
   admin_principal_arns  = local.admin_principal_arns
   viewer_principal_arns = local.viewer_principal_arns
-  log_retention_days    = var.log_retention_days
+  group_principals = {
+    for role, r in aws_iam_role.cluster_access : role => { principal_arn = r.arn, group = "${var.access_group_prefix}:${role}" }
+  }
+  log_retention_days = var.log_retention_days
 }
 
 # 2. The CNI. Nodes cannot become Ready without it, so it comes before them. depends_on waits for the whole cluster module, which
