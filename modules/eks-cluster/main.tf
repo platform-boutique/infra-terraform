@@ -71,7 +71,8 @@ module "eks" {
 
   # Cilium's overlay: VXLAN between the nodes (UDP 8472) and ICMP for its health checks. The module's recommended rules already
   # allow the TCP ports (Cilium health, Envoy) between nodes (ephemeral range 1025-65535) and from the control plane to the nodes.
-  # UDP is not covered by them, hence the rules below.
+  # UDP is not covered by them, hence the rules below. The control plane also calls two webhooks on the node network (the pod
+  # network is not routed in the VPC) on ports the recommended rules do not open: istiod and the Load Balancer Controller.
   node_security_group_additional_rules = {
     ingress_cilium_vxlan = {
       description = "Cilium VXLAN overlay between nodes"
@@ -88,6 +89,22 @@ module "eks" {
       from_port   = -1
       to_port     = -1
       self        = true
+    }
+    ingress_cluster_istiod_webhook = {
+      description                   = "Control plane to the istiod webhooks"
+      type                          = "ingress"
+      protocol                      = "tcp"
+      from_port                     = 15017
+      to_port                       = 15017
+      source_cluster_security_group = true
+    }
+    ingress_cluster_lb_controller_webhook = {
+      description                   = "Control plane to the Load Balancer Controller webhooks"
+      type                          = "ingress"
+      protocol                      = "tcp"
+      from_port                     = 9444
+      to_port                       = 9444
+      source_cluster_security_group = true
     }
   }
 

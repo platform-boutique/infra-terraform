@@ -72,15 +72,17 @@ data "aws_iam_policy_document" "plan" {
     resources = ["*"]
   }
 
-  # The same for Parameter Store, except the platform's database connection details (<name>/rds/...): plain String parameters with no
-  # secret in them (host, port, database, user) that Terraform itself manages, so a plan has to be able to refresh them. The database
-  # password is not there; it is in Secrets Manager, which stays denied above.
+  # The same for Parameter Store, except the connection details of the databases and caches (<name>/rds/... for Backstage,
+  # <name>/<environment>/{rds,valkey}/... for the environments): plain String parameters with no secret in them (host, port, database,
+  # user) that Terraform itself manages, so a plan has to be able to refresh them. No password is there; passwords of the databases and
+  # caches are in Secrets Manager, which stays denied above.
   statement {
     sid     = "NeverReadParameterValues"
     effect  = "Deny"
     actions = ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath"]
     not_resources = [
-      "arn:${data.aws_partition.current.partition}:ssm:*:${data.aws_caller_identity.current.account_id}:parameter/${var.name}/rds/*",
+      for path in ["rds", "dev/rds", "stage/rds", "prod/rds", "dev/valkey", "stage/valkey", "prod/valkey"] :
+      "arn:${data.aws_partition.current.partition}:ssm:*:${data.aws_caller_identity.current.account_id}:parameter/${var.name}/${path}/*"
     ]
   }
 }

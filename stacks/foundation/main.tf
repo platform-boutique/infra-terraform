@@ -34,6 +34,7 @@ module "observability_buckets" {
   source = "../../modules/observability-buckets"
 
   name        = var.name
+  suffix      = var.observability_bucket_suffix
   stacks      = var.observability_stacks
   backends    = var.observability_backends
   expiry_days = var.observability_expiry_days

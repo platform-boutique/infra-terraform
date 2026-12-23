@@ -13,9 +13,9 @@ output "urls" {
   value       = { for k, v in module.dns.fqdns : k => "https://${v}" }
 }
 
-output "gateway_port" {
-  description = "Port the Gateway listeners must use (hostNetwork); the ALB forwards to it."
-  value       = var.gateway_port
+output "load_balancer_controller_role_arn" {
+  description = "IAM role of the AWS Load Balancer Controller: the eks.amazonaws.com/role-arn annotation of its service account."
+  value       = module.load_balancer_controller_role.role_arn
 }
 
 output "cluster_name" {

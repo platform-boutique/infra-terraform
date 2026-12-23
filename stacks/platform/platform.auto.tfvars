@@ -57,13 +57,21 @@ node_disk_size_gib = 50
 # Karpenter's controller service account (the Helm chart in Git uses it; the IAM role trusts only this one).
 karpenter_service_account = "karpenter/karpenter"
 
-# The ALB forwards to this port on every node, where the ingress gateway listens (plain HTTP: TLS ends at the ALB).
-gateway_port = 8080
+# The same for the AWS Load Balancer Controller. Terraform creates both service accounts (the charts do not).
+load_balancer_controller_service_account = "kube-system/aws-load-balancer-controller"
+
+# The ALB forwards to the fixed node port of an Istio gateway (plain HTTP: TLS ends at the ALB). prod serves the prod shop, other
+# serves every other host. Target groups are named <name>-gw-<gateway>: the Helm repository finds them by that name.
+gateways = {
+  prod  = { node_port = 30080, hosts = ["shop"] }
+  other = { node_port = 30081, hosts = [] }
+}
 
 secrets_parameter_prefix = "/platform-demo"
 
 # ----------------------------------------------------------------------------------------------------------------------------------
-# The database: Multi-AZ RDS for PostgreSQL (not Aurora) for Backstage, in the private subnets, reachable only from the nodes.
+# The database: Multi-AZ RDS for PostgreSQL (not Aurora) for Backstage, in the private subnets, reachable only from the platform nodes.
+# The environments' databases and caches are in data.auto.tfvars; the storage, engine version, backup and protection values below apply to them too.
 # The environment is ephemeral and destroyed on purpose, so it has no deletion protection and takes no final snapshot. A production
 # environment sets database_deletion_protection = true and database_skip_final_snapshot = false (docs/secrets.md).
 database_engine_version            = "17.11"
@@ -98,14 +106,15 @@ external_secrets_service_account = "external-secrets/external-secrets"
 # Secrets per tenant (INFRA-PLAN MT-8): dev, stage and prod each read only /platform-demo/<environment>; the platform reads these paths.
 # The service accounts of the three environments' stores are external-secrets/external-secrets-<environment>.
 secret_environments      = ["dev", "stage", "prod"]
-platform_parameter_paths = ["github-oauth", "github", "dockerhub", "rds/backstage"]
+platform_parameter_paths = ["github-oauth", "github", "dockerhub", "rds/backstage", "sso", "backstage"]
 
 # email-service sends through SES in prod only (namespace <env>-<app>, the chart's service account is named after the service).
 email_service_account = "prod-email-service/email-service"
 
 # Observability (INFRA-PLAN OB-8, OB-10). The buckets are in stacks/foundation (same list there). One S3 role per stack; the service
 # accounts are the backends' (namespace <stack>-monitoring) and Grafana's, to be matched by the charts in the Helm repository.
-observability_backends = ["mimir-blocks", "mimir-ruler", "mimir-alertmanager", "loki", "tempo", "pyroscope"]
+observability_bucket_suffix = "7211f98b" # as in stacks/foundation
+observability_backends      = ["mimir-blocks", "mimir-ruler", "mimir-alertmanager", "loki", "tempo", "pyroscope"]
 observability_service_accounts = {
   stage = ["stage-monitoring/mimir", "stage-monitoring/loki", "stage-monitoring/tempo", "stage-monitoring/pyroscope"]
   prod  = ["prod-monitoring/mimir", "prod-monitoring/loki", "prod-monitoring/tempo", "prod-monitoring/pyroscope"]

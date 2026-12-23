@@ -13,6 +13,11 @@ variable "name" {
   type        = string
 }
 
+variable "observability_bucket_suffix" {
+  description = "Fixed end of the observability bucket names (stacks/platform and the Helm repository use the same)."
+  type        = string
+}
+
 variable "observability_stacks" {
   description = "Observability stacks that get S3 buckets."
   type        = list(string)

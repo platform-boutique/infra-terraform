@@ -42,3 +42,38 @@ variable "external_secrets_role_arn" {
   description = "ARN of the IAM role (modules/secrets-access) the service account is annotated with. Never committed to Git: the account id is in it."
   type        = string
 }
+
+variable "load_balancer_controller_service_account" {
+  description = "namespace/name of the AWS Load Balancer Controller's service account. Terraform creates it with the IAM role annotation; the chart in Git must use it with serviceAccount.create=false."
+  type        = string
+}
+
+variable "load_balancer_controller_role_arn" {
+  description = "ARN of the IAM role (stacks/platform) that service account is annotated with. Never committed to Git: the account id is in it."
+  type        = string
+}
+
+variable "karpenter_service_account" {
+  description = "namespace/name of the Karpenter controller's service account. Terraform creates it with the IAM role annotation; the chart in Git must use it with serviceAccount.create=false."
+  type        = string
+}
+
+variable "karpenter_role_arn" {
+  description = "ARN of the IAM role (modules/karpenter) that service account is annotated with. Never committed to Git: the account id is in it."
+  type        = string
+}
+
+variable "observability_service_accounts" {
+  description = "Per observability stack (stage, prod): the service accounts (namespace/name) of its backends. Terraform creates them and their namespaces; the charts in Git must use them with serviceAccount.create=false."
+  type        = map(list(string))
+}
+
+variable "observability_role_arns" {
+  description = "ARN of each observability stack's S3 role, by stack: what its service accounts are annotated with."
+  type        = map(string)
+}
+
+variable "external_secrets_environment_role_arns" {
+  description = "Service account (namespace/name) => IAM role ARN of the environments' SecretStores. Terraform creates the accounts in the External Secrets namespace."
+  type        = map(string)
+}

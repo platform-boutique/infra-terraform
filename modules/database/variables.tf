@@ -9,18 +9,23 @@ variable "vpc_id" {
 }
 
 variable "subnet_ids" {
-  description = "Subnets of the DB subnet group, in at least two availability zones (Multi-AZ keeps the standby in the second one). The private subnets."
+  description = "Subnets of the DB subnet group, in at least two availability zones (Multi-AZ keeps the standby in another one). The private subnets."
   type        = list(string)
 
   validation {
     condition     = length(var.subnet_ids) >= 2
-    error_message = "A Multi-AZ database needs subnets in at least two availability zones."
+    error_message = "A DB subnet group needs subnets in at least two availability zones."
   }
 }
 
-variable "client_security_group_id" {
-  description = "The only source allowed to reach the database on 5432: the nodes' security group (pods use a Cilium overlay and leave through the node, so traffic arrives from the node's address)."
-  type        = string
+variable "client_security_group_ids" {
+  description = "The only sources allowed to reach the database on 5432, keyed by node pool: that pool's security group (pods use a Cilium overlay and leave through the node, so traffic arrives from the node's address)."
+  type        = map(string)
+}
+
+variable "multi_az" {
+  description = "Keep a standby in a second zone."
+  type        = bool
 }
 
 variable "engine_version" {
@@ -54,7 +59,7 @@ variable "max_allocated_storage_gib" {
 }
 
 variable "database_name" {
-  description = "Name of the database created in the instance."
+  description = "Name of the database created in the instance; null creates none (the databases are then made inside the cluster, and the connection details name the built-in \"postgres\" database)."
   type        = string
 }
 

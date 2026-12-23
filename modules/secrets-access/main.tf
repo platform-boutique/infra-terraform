@@ -7,8 +7,8 @@
 # Secrets on every new cluster, through the SecretStore of the tenant that owns the namespace.
 #
 # Besides that, a role can read named Secrets Manager secrets that Terraform-made resources keep by themselves (secret_arns, with the keys
-# that encrypt them in secret_kms_key_arns): today the RDS master user secret of modules/database, for the platform tenant. Read-only,
-# exact ARNs.
+# that encrypt them in secret_kms_key_arns): the RDS master user secret of each database (modules/database) and the password secret of
+# each cache (modules/valkey), each for the tenant that owns it. Read-only, exact ARNs.
 
 data "aws_region" "current" {}
 data "aws_caller_identity" "current" {}
@@ -74,7 +74,7 @@ data "aws_iam_policy_document" "read_secrets" {
     }
   }
 
-  # Secrets Manager secrets that Terraform-made resources keep by themselves (the RDS master user secret of the platform tenant): read-only, on the exact ARNs.
+  # Secrets Manager secrets of Terraform-made resources (a database's master user, a cache's user): read-only, on the exact ARNs.
   # Reading is limited to those ARNs, so the role cannot read any other secret.
   dynamic "statement" {
     for_each = length(each.value.secret_arns) > 0 ? [1] : []
@@ -90,7 +90,7 @@ data "aws_iam_policy_document" "read_secrets" {
   }
 
   # The RDS secret is named `rds!db-<random id>` and the id changes with every new database, so the External Secrets Operator FINDS it by
-  # name (ListSecrets) instead of having the id written into Git. ListSecrets cannot be limited to a resource; it returns names, not values.
+  # name or tag (ListSecrets) instead of having the id written into Git. ListSecrets cannot be limited to a resource; it returns names, not values.
   dynamic "statement" {
     for_each = length(each.value.secret_arns) > 0 ? [1] : []
 

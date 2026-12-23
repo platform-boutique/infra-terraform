@@ -139,15 +139,59 @@ data "aws_acm_certificate" "this" {
 module "alb" {
   source = "../../modules/alb"
 
-  name                    = var.name
-  certificate_arn         = data.aws_acm_certificate.this.arn
-  vpc_id                  = module.network.vpc_id
-  subnet_ids              = module.network.public_subnet_ids
-  allowed_cidrs           = var.alb_allowed_cidrs
-  internal_cidrs          = [for ip in module.network.nat_public_ips : "${ip}/32"] # pods reach https://dex.<domain> via NAT -> ALB
-  gateway_port            = var.gateway_port
-  node_security_group_id  = module.eks_cluster.node_security_group_id
-  autoscaling_group_names = module.eks_nodes.autoscaling_group_names
+  name                   = var.name
+  certificate_arn        = data.aws_acm_certificate.this.arn
+  vpc_id                 = module.network.vpc_id
+  subnet_ids             = module.network.public_subnet_ids
+  allowed_cidrs          = var.alb_allowed_cidrs
+  internal_cidrs         = [for ip in module.network.nat_public_ips : "${ip}/32"] # pods reach https://dex.<domain> via NAT -> ALB
+  node_security_group_id = module.eks_cluster.node_security_group_id
+  gateways = {
+    for name, g in var.gateways : name => {
+      node_port  = g.node_port
+      host_names = [for h in g.hosts : "${h}.${var.domain_name}"]
+    }
+  }
+}
+
+# The AWS Load Balancer Controller (installed by the Helm repository) only registers nodes in the gateways' target groups
+# (TargetGroupBinding). It manages no load balancers and no security group rules, so its role can do nothing but that. The describe
+# calls have no resource-level permissions.
+data "aws_iam_policy_document" "load_balancer_controller" {
+  #checkov:skip=CKV_AWS_356:The Describe actions do not support resource-level permissions; the write actions name the two target groups.
+  statement {
+    sid = "Describe"
+    actions = [
+      "ec2:DescribeInstances",
+      "ec2:DescribeSecurityGroups",
+      "ec2:DescribeVpcs",
+      "elasticloadbalancing:DescribeTargetGroups",
+      "elasticloadbalancing:DescribeTargetHealth",
+    ]
+    resources = ["*"]
+  }
+
+  statement {
+    sid = "RegisterTargets"
+    actions = [
+      "elasticloadbalancing:RegisterTargets",
+      "elasticloadbalancing:DeregisterTargets",
+    ]
+    resources = values(module.alb.target_group_arns)
+  }
+}
+
+module "load_balancer_controller_role" {
+  source = "../../modules/irsa-role"
+
+  name              = "${var.name}-load-balancer-controller"
+  description       = "AWS Load Balancer Controller: registers nodes in the gateways' target groups"
+  oidc_provider_arn = module.eks_cluster.oidc_provider_arn
+  oidc_provider     = module.eks_cluster.oidc_provider
+  service_accounts  = [var.load_balancer_controller_service_account]
+  policy_name       = "register-targets"
+  policy_json       = data.aws_iam_policy_document.load_balancer_controller.json
+  tags              = local.tags
 }
 
 # 5. The host names of the platform's UIs, all pointing at the ALB.
@@ -162,8 +206,9 @@ module "dns" {
 }
 
 # 6. Read access to the secrets in Parameter Store for the External Secrets Operator (installed later through GitOps): one role per
-#    tenant, each limited to its own paths (MT-8). dev, stage and prod read /<prefix>/<env>; the platform reads the paths listed in
-#    platform_parameter_paths and the one Secrets Manager secret RDS keeps Backstage's database password in (see "The database").
+#    tenant, each limited to its own paths (MT-8). dev, stage and prod read /<prefix>/<env> and the Secrets Manager secrets of their
+#    own database and cache (data.tf); the platform reads the paths listed in platform_parameter_paths and the one Secrets Manager
+#    secret RDS keeps Backstage's database password in (see "The database").
 module "secrets_access" {
   source = "../../modules/secrets-access"
 
@@ -174,8 +219,10 @@ module "secrets_access" {
   tenants = merge(
     {
       for env in var.secret_environments : env => {
-        service_account = "${local.external_secrets_namespace}/external-secrets-${env}"
-        parameter_paths = ["${var.secrets_parameter_prefix}/${env}"]
+        service_account     = "${local.external_secrets_namespace}/external-secrets-${env}"
+        parameter_paths     = ["${var.secrets_parameter_prefix}/${env}"]
+        secret_arns         = lookup(local.environment_secret_arns, env, [])
+        secret_kms_key_arns = lookup(local.environment_secret_kms_key_arns, env, [])
       }
     },
     {
@@ -190,18 +237,19 @@ module "secrets_access" {
 }
 
 # ==================================================================================================================================
-# The database (Backstage's catalog): Multi-AZ RDS for PostgreSQL in the private subnets, reachable only from the nodes.
+# The database (Backstage's catalog): Multi-AZ RDS for PostgreSQL in the private subnets, reachable only from the platform nodes.
 # ==================================================================================================================================
 # The password never passes through Terraform: RDS keeps it in Secrets Manager (module.secrets_access lets the External Secrets role
 # read exactly that secret). Host, port, database and user are written as plain String parameters under
-# <secrets_parameter_prefix>/rds/backstage/, where GitOps reads them. See docs/secrets.md.
+# <secrets_parameter_prefix>/rds/backstage/, where GitOps reads them. See docs/secrets.md. The environments' databases are in data.tf.
 module "database" {
   source = "../../modules/database"
 
   identifier                = "${var.name}-backstage"
   vpc_id                    = module.network.vpc_id
   subnet_ids                = module.network.private_subnet_ids
-  client_security_group_id  = module.eks_cluster.node_security_group_id
+  client_security_group_ids = { platform = module.eks_nodes.pool_security_group_ids["platform"] }
+  multi_az                  = true
   engine_version            = var.database_engine_version
   instance_class            = var.database_instance_class
   allocated_storage_gib     = var.database_allocated_storage_gib
@@ -244,7 +292,7 @@ module "storage_class" {
   depends_on = [module.eks_nodes]
 }
 
-# 8. Argo CD, the root Application, the namespaces and the External Secrets service account. The last thing Terraform puts in the
+# 8. Argo CD, the root Application, the namespaces and the service accounts with IAM roles. The last thing Terraform puts in the
 #    cluster: from here Git (platform-demo-helm, gitops/) deploys everything else and Argo CD manages itself.
 module "argocd_bootstrap" {
   source = "../../modules/argocd-bootstrap"
@@ -259,6 +307,17 @@ module "argocd_bootstrap" {
 
   external_secrets_service_account = var.external_secrets_service_account
   external_secrets_role_arn        = module.secrets_access.role_arns["platform"]
+  # The accounts of the environments' SecretStores (the platform's is the one above).
+  external_secrets_environment_role_arns = {
+    for account, arn in module.secrets_access.service_account_role_arns : account => arn if account != var.external_secrets_service_account
+  }
+
+  load_balancer_controller_service_account = var.load_balancer_controller_service_account
+  load_balancer_controller_role_arn        = module.load_balancer_controller_role.role_arn
+  karpenter_service_account                = module.karpenter.service_account
+  karpenter_role_arn                       = module.karpenter.controller_role_arn
+  observability_service_accounts           = var.observability_service_accounts
+  observability_role_arns                  = { for stack, role in module.observability_role : stack => role.role_arn }
 
   # Nodes Ready, Cilium running, CoreDNS and the EBS CSI driver installed, the default StorageClass in place.
   depends_on = [module.cilium, module.eks_nodes, module.storage_class]
@@ -297,12 +356,12 @@ module "email_service_role" {
 # ==================================================================================================================================
 # The buckets are in stacks/foundation (they keep the data across destroys); the roles are here because they trust this cluster's OIDC
 # provider, which is new on every build. One role per stack (stage, prod), for the pods of its backends: only its own buckets, built with
-# the rule of modules/observability-buckets (<name>-obs-<stack>-<backend>-<account id>).
+# the rule of modules/observability-buckets (<name>-obs-<stack>-<backend>-<suffix>).
 locals {
   observability_bucket_arns = {
     for stack in keys(var.observability_service_accounts) : stack => [
       for backend in var.observability_backends :
-      "arn:${data.aws_partition.current.partition}:s3:::${var.name}-obs-${stack}-${backend}-${data.aws_caller_identity.current.account_id}"
+      "arn:${data.aws_partition.current.partition}:s3:::${var.name}-obs-${stack}-${backend}-${var.observability_bucket_suffix}"
     ]
   }
 }

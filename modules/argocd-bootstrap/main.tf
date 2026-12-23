@@ -7,8 +7,11 @@
 #
 #   Terraform (this module)                              Git (platform-demo-helm, gitops/)
 #   -----------------------                              ---------------------------------
-#   namespaces argocd, external-secrets                  apps/: projects, ApplicationSets, Kyverno, policies ...
+#   namespaces argocd, external-secrets, karpenter,      apps/: projects, ApplicationSets, Kyverno, policies ...
+#     stage-monitoring, prod-monitoring
 #   ServiceAccount external-secrets/external-secrets  -> apps/ (External Secrets Operator, serviceAccount.create=false)
+#   ServiceAccounts of the LB Controller, Karpenter,  -> their charts, serviceAccount.create=false
+#     observability backends, the environments' SecretStores (external-secrets-<env>)
 #   helm release argocd (minimal bootstrap values)       apps/application-argocd.yaml: Argo CD manages itself
 #   helm release argocd-root (AppProject + root app) ->  the root app syncs apps/
 #
@@ -27,13 +30,24 @@ locals {
   argocd_release_name      = "argocd"
   external_secrets_ns      = split("/", var.external_secrets_service_account)[0]
   external_secrets_account = split("/", var.external_secrets_service_account)[1]
+
+  # The other service accounts with an IAM role (namespace/name => role ARN), and those of their namespaces that do not exist yet.
+  irsa_accounts = merge(
+    {
+      (var.load_balancer_controller_service_account) = var.load_balancer_controller_role_arn
+      (var.karpenter_service_account)                = var.karpenter_role_arn
+    },
+    var.external_secrets_environment_role_arns,
+    merge([for stack, accounts in var.observability_service_accounts : { for a in accounts : a => var.observability_role_arns[stack] }]...),
+  )
+  restricted_namespaces = sort(distinct([for a, _ in local.irsa_accounts : split("/", a)[0] if !contains(["kube-system", local.external_secrets_ns], split("/", a)[0])]))
 }
 
-# --- Namespaces and the External Secrets service account ----------------------------------------------------------------------------
+# --- Namespaces and the service accounts with IAM roles ----------------------------------------------------------------------------
 # Created here and not by Argo CD for two reasons:
-#  - the service account carries the IAM role's ARN (eks.amazonaws.com/role-arn), which contains the AWS account id and is only known to
-#    Terraform. Git is public and never holds it: the External Secrets chart in Git runs with serviceAccount.create=false and
-#    name=external-secrets and simply uses this account,
+#  - a service account carries its IAM role's ARN (eks.amazonaws.com/role-arn), which contains the AWS account id and is only known to
+#    Terraform. Git is public and never holds it: the External Secrets, Load Balancer Controller, Karpenter and observability
+#    charts in Git run with serviceAccount.create=false and simply use these accounts,
 #  - the Pod Security labels are in place before the first pod is created.
 # The Argo CD Applications may still use CreateNamespace/managedNamespaceMetadata on these namespaces: the labels are identical.
 # Released in kube-system (a namespace that Helm does not manage), so that uninstalling the release can delete the namespaces it created.
@@ -55,6 +69,14 @@ resource "helm_release" "prerequisites" {
       serviceAccount = local.external_secrets_account
       roleArn        = var.external_secrets_role_arn
     }
+    restrictedNamespaces = local.restricted_namespaces
+    serviceAccounts = [
+      for account, role_arn in local.irsa_accounts : {
+        namespace = split("/", account)[0]
+        name      = split("/", account)[1]
+        roleArn   = role_arn
+      }
+    ]
   })]
 }
 
@@ -90,6 +112,16 @@ resource "helm_release" "argocd" {
   values = [yamlencode({
     global = {
       domain = var.hostname
+
+      # Every node is tainted by pool: Argo CD runs on the platform pool. It also tolerates the startup taint cni.istio.io/not-ready
+      # (modules/eks-nodes), because it is what installs Istio, whose istiod removes that taint.
+      nodeSelector = {
+        "platform.demo/pool" = "platform"
+      }
+      tolerations = [
+        { key = "platform.demo/pool", operator = "Equal", value = "platform", effect = "NoSchedule" },
+        { key = "cni.istio.io/not-ready", operator = "Exists", effect = "NoSchedule" },
+      ]
     }
 
     configs = {

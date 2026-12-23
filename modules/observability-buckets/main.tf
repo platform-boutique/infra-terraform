@@ -4,16 +4,14 @@
 # They live in stacks/foundation, not with the platform, so the data survives a destroy of the cluster (INFRA-PLAN OB-8). The backends
 # enforce the retention (7 days); the expiry here is the safety net for the time the cluster is off. Nothing is versioned, so an expired
 # object is gone. The IAM role of each stack is in stacks/platform (it trusts the cluster's OIDC provider, which is new every time) and
-# builds the bucket names with the same rule: <name>-obs-<stack>-<backend>-<account id>.
-
-data "aws_caller_identity" "current" {}
+# builds the bucket names with the same rule: <name>-obs-<stack>-<backend>-<suffix>.
 
 locals {
   buckets = {
     for pair in setproduct(var.stacks, var.backends) : "${pair[0]}-${pair[1]}" => {
       stack   = pair[0]
       backend = pair[1]
-      name    = "${var.name}-obs-${pair[0]}-${pair[1]}-${data.aws_caller_identity.current.account_id}"
+      name    = "${var.name}-obs-${pair[0]}-${pair[1]}-${var.suffix}"
     }
   }
 }

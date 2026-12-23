@@ -8,7 +8,7 @@ Three Terraform projects with separate state, split by how long their contents l
 |---|---|---|---|
 | `stacks/bootstrap` | state bucket and its KMS key, GitHub OIDC provider, the plan and apply roles | forever | a person, with `scripts/bootstrap.sh` (the pipeline's own roles live here) |
 | `stacks/foundation` | the ACM certificate for the domain, the SES domain identity with DKIM, the S3 buckets of the observability stacks | forever | the Foundation workflow |
-| `stacks/platform` | network, EKS, Cilium, nodes, the gp3 StorageClass, Argo CD (bootstrap), ALB, DNS records, the database, the External Secrets role | hours, then destroyed | the Deploy and Destroy workflows |
+| `stacks/platform` | network, EKS, Cilium, nodes, the gp3 StorageClass, the gp3 StorageClass, Argo CD (bootstrap), ALB, DNS records, the databases and caches, the External Secrets roles | hours, then destroyed | the Deploy and Destroy workflows |
 
 A destroy of the platform therefore cannot touch the certificate, the hosted zone, the state or the roles. Every value of the
 environment is in `stacks/<stack>/<stack>.auto.tfvars`; modules have no environment defaults, so there is one place to change a size,
@@ -38,7 +38,7 @@ The community EKS module cannot create the cluster, Cilium and the nodes in one 
 3. **`eks-nodes`**: the three Spot node groups (one per pool), CoreDNS and the EBS CSI driver (both need nodes).
    Beside it, **`karpenter`** creates the AWS side of Karpenter (see [Karpenter](#karpenter-the-aws-side)).
 4. **`storage-class`**: the default `gp3` StorageClass, after the EBS CSI driver.
-5. **`argocd-bootstrap`**: Argo CD, the root Application, two namespaces and the External Secrets service account. Then Git takes over.
+5. **`argocd-bootstrap`**: Argo CD, the root Application, the namespaces and service accounts that carry an IAM role. Then Git takes over.
 
 ## How a cluster is bootstrapped, and where Terraform stops
 
@@ -50,8 +50,8 @@ network -> eks-cluster (control plane, access entries)
         -> eks-nodes (Spot nodes Ready, CoreDNS, EBS CSI)
         -> storage-class (gp3 default, gp2 demoted)
         -> argocd-bootstrap
-             namespaces argocd, external-secrets
-             ServiceAccount external-secrets/external-secrets (+ IAM role annotation)
+             namespaces argocd, external-secrets, karpenter, stage- and prod-monitoring
+             ServiceAccounts with IAM role annotations: External Secrets, LB Controller, Karpenter, observability
              helm release "argocd"       minimal values, bootstrap only
              helm release "argocd-root"  AppProject platform-admin + Application platform-root ---> platform-root syncs gitops/apps
         -> alb, dns (independent of the above)                                                          |
@@ -67,7 +67,7 @@ External Secrets Operator, the Gateway, the shop) is Git's. Only the Helm provid
 annotation, see Storage): it is the one that can plan before the cluster exists.
 
 **The hand-over, and why Terraform and Argo CD do not fight.** The Helm release `argocd` is *bootstrap only*. Its values are the
-minimum needed to get in (public URL, plain HTTP behind the ALB, no Dex, no notifications, a `ClusterIP` Service). After the root
+minimum needed to get in (platform pool placement, public URL, plain HTTP behind the ALB, no Dex, no notifications, a `ClusterIP` Service). After the root
 Application syncs, the Application `argocd` of the Helm repository (same release name and namespace, same chart version, values from
 Git) re-applies every resource of the release with the full configuration and from then on manages and upgrades Argo CD. To keep
 Terraform out of the way:
@@ -80,14 +80,15 @@ Terraform out of the way:
   up- or downgrade.
 - The AppProject `platform-admin` exists twice on purpose: Terraform's copy lets the root Application start, the copy in Git
   (`appproject-platform-admin.yaml`) is the reviewed one. Keep them identical.
-- The namespaces `argocd` and `external-secrets` and the service account are Terraform's; the `CreateNamespace` /
+- The namespaces `argocd`, `external-secrets`, `karpenter`, `stage-monitoring` and `prod-monitoring` and those service accounts are Terraform's; the `CreateNamespace` /
   `managedNamespaceMetadata` of Argo CD's Applications set the same labels.
 - On destroy `scripts/destroy-prepare.sh` removes the Applications first (without letting Argo CD prune itself), then Terraform
   uninstalls both releases.
 
-**Why the External Secrets service account is created here.** Its `eks.amazonaws.com/role-arn` annotation contains the AWS account id,
-which must not be in a public Git repository. The operator's chart in Git runs with `serviceAccount.create=false` and
-`name=external-secrets`; the platform tenant's role in `secrets_access` trusts exactly `external-secrets/external-secrets` (`external_secrets_service_account`). The other tenants' roles trust `external-secrets/external-secrets-<env>`; those service accounts are not created yet (see [Secrets](secrets.md#one-role-per-tenant)).
+**Why these service accounts are created here.** An `eks.amazonaws.com/role-arn` annotation contains the AWS account id,
+which must not be in a public Git repository. The charts in Git run with `serviceAccount.create=false`:
+`external-secrets/external-secrets`, `kube-system/aws-load-balancer-controller`, `karpenter/karpenter`, the environments' `external-secrets/external-secrets-<env>` and the observability backends'
+(`observability_service_accounts`). The platform tenant's role in `secrets_access` trusts exactly `external-secrets/external-secrets` (`external_secrets_service_account`). The other tenants' roles trust `external-secrets/external-secrets-<env>` (see [Secrets](secrets.md#one-role-per-tenant)).
 
 **Argo CD is reached only through the Gateway.** Its Service is `ClusterIP`; there is no `LoadBalancer` and no Ingress, so Kubernetes
 creates no AWS resource. `https://argocd.platform-demo.click` works once Git has created the Gateway and the HTTPRoute (`argocd` is in
@@ -134,8 +135,9 @@ connection run `cilium-dbg monitor --type drop` in the Cilium pod on the node.
 None of this could be tested without building the cluster.
 
 1. **Webhooks and the overlay.** The EKS control plane cannot reach pod addresses (the pod CIDR is not routed in the VPC). Every admission webhook of a
-   component installed through Git (Kyverno, External Secrets, istiod, cert-manager ...) must run with `hostNetwork: true` on a port the node security
-   group opens from the control plane, or the API server cannot call it.
+   component installed through Git (Kyverno, External Secrets, istiod, the Load Balancer Controller ...) must run with `hostNetwork: true` on a port the node security
+   group opens from the control plane, or the API server cannot call it. The community module's rules open 443, 4443, 6443, 8443, 9443,
+   10250 and 10251; `modules/eks-cluster` adds 15017 (istiod) and 9444 (Load Balancer Controller).
 2. **Cilium with Istio ambient.** The combination of kube-proxy replacement, the overlay, `socketLB.hostNamespaceOnly` and ambient health
    checks is untested here; the first Deploy proves it.
 3. **Operator placement.** The operator hands out the pod CIDRs, so it must start on a platform node before the other nodes are ready; it
@@ -145,7 +147,7 @@ None of this could be tested without building the cluster.
 
 Stage and prod each get their own observability stack (INFRA-PLAN OB-8). Their data is in S3 and survives a destroy of the platform:
 
-- **Buckets** (`stacks/foundation`, `modules/observability-buckets`): one per stack and backend, `platform-demo-obs-<stack>-<backend>-<account id>`
+- **Buckets** (`stacks/foundation`, `modules/observability-buckets`): one per stack and backend, `platform-demo-obs-<stack>-<backend>-7211f98b`
   for the backends `mimir-blocks`, `mimir-ruler`, `mimir-alertmanager`, `loki`, `tempo` and `pyroscope` (12 buckets). Encrypted (SSE-S3),
   all public access blocked, TLS only, no versioning. Objects expire after **14 days** (`observability_expiry_days`): the backends keep 7 days
   themselves, the bucket rule is the safety net while the cluster is off.
@@ -155,7 +157,9 @@ Stage and prod each get their own observability stack (INFRA-PLAN OB-8). Their d
 - **Grafana** has its own read-only role, `<cluster>-grafana-cloudwatch`, for the CloudWatch data source: metrics and alarms, and log queries on the
   cluster's control plane logs and the databases' logs only. Its service account is `grafana_service_account` (`monitoring/grafana`).
 
-The bucket names are built by the same rule in both stacks; if the rule changes, change it in `modules/observability-buckets` and in `stacks/platform/main.tf`.
+The suffix is a fixed value (`observability_bucket_suffix`, in both stacks' tfvars) and not the account id, so that the Helm repository can
+name the buckets. The names are built by the same rule in both stacks; if the rule changes, change it in `modules/observability-buckets`, in
+`stacks/platform/main.tf` and in the Helm repository's values.
 
 ## Nodes
 
@@ -179,24 +183,28 @@ A group spreads its nodes over its subnets but does not guarantee one node per z
 - the taint `platform.demo/pool=<pool>:NoSchedule`, because a label alone does not keep other pods away; Kyverno adds the
   matching `nodeSelector` and toleration from the namespace and rejects other tolerations,
 - the startup taint `node.cilium.io/agent-not-ready=true:NoExecute`, which the Cilium agent removes when it is ready, so no pod starts
-  before the pod network works. (No startup taint exists for the Istio CNI node agent that this plan knows of: INFRA-PLAN I-13 accepts
-  restarts of pods that start too early.)
+  before the pod network works,
+- the startup taint `cni.istio.io/not-ready=true:NoSchedule` (INFRA-PLAN I-13), which istiod removes when the Istio CNI agent on the node is
+  ready, so that pods are captured by the mesh from their start. Istio arrives through Argo CD, so everything that has to run before it
+  tolerates this taint: the Cilium operator, CoreDNS, the EBS CSI driver and Argo CD (all set here), istiod and the CNI agent, and whatever
+  Argo CD syncs before Istio (Helm repository). Both taints are put on a node when it joins; EKS does not add them back after their owner
+  has removed them (an update of a node group's taints does change running nodes),
 - the cluster's node security group (nodes allow each other, the control plane and the ALB reach them) **and** a security group of its pool,
   `<name>-pool-<pool>`, tagged `platform.demo/pool=<pool>`. The pool group has no rules; it is the identity the databases and caches admit
-  (prod RDS and Redis only prod nodes, and so on: INFRA-PLAN MT-9, wired in P3). Karpenter's nodes of a pool get the same group.
+  (prod's only prod nodes, dev's and stage's only nonprod, Backstage's only platform: INFRA-PLAN MT-9). Karpenter's nodes of a pool get the same group.
 
-CoreDNS and the EBS CSI controller are EKS add-ons configured to run on the `platform` pool (selector and toleration); the EBS CSI node
-plugin tolerates every taint and runs on every node.
+CoreDNS and the EBS CSI controller are EKS add-ons configured to run on the `platform` pool (selector and tolerations); the EBS CSI node
+plugin tolerates every taint and runs on every node. Argo CD's bootstrap install is placed on the `platform` pool the same way.
 
 **Hardening.** The instance metadata service requires IMDSv2 with a hop limit of 1, so a pod cannot reach the node role's credentials
 (the node's own processes still can). Pods that need AWS use IAM roles for service accounts (the EBS CSI driver, the External Secrets
-role, later Karpenter and the Load Balancer Controller, which also get the region and the VPC id as settings); Cilium runs in the host network and is not affected. The EBS CSI driver may log that it cannot reach the
+role, Karpenter and the Load Balancer Controller, which also get the region and how to find the VPC as settings); Cilium runs in the host network and is not affected. The EBS CSI driver may log that it cannot reach the
 metadata service and falls back to the Kubernetes API for the node's zone and instance ID; it still works. The root volume is encrypted
 (gp3, the account's default EBS key).
 
 **Not verified before the first deploy** (INFRA-PLAN P2-17 checks them):
 
-1. That the Cilium startup taint, set through the node group, is removed by the agent and not put back by EKS.
+1. That both startup taints, set through the node group, are removed (by the Cilium agent and by istiod) and stay removed.
 2. That the EBS CSI add-on accepts the `controller` and `node` settings above (its schema: `aws eks describe-addon-configuration`).
 
 Pod limit: the AWS AMI derives it from the instance's network interfaces (58 on `m5.xlarge`). It is not needed for Cilium's overlay;
@@ -230,22 +238,51 @@ EKS access entries, no `aws-auth` ConfigMap. Cluster-admin: the apply role (`adm
 is open to every address (`api_allowed_cidrs`) and every request is authenticated by IAM; the private endpoint is on for the nodes.
 Secrets are encrypted with a customer-managed KMS key. The control plane logs (all five types) go to CloudWatch for 7 days.
 
-## Database
+## Databases
 
-Backstage's catalog lives in a **Multi-AZ RDS for PostgreSQL** instance (not Aurora), `modules/database`, `<name>-backstage`.
+**RDS for PostgreSQL** (not Aurora), `modules/database`, up to four instances (until stage and prod are deployed, INFRA-PLAN P6, only
+Backstage's and dev's are switched on):
+
+| Instance | Used by | Class | Multi-AZ | 5432 from the pool |
+|---|---|---|---|---|
+| `<name>-backstage` | Backstage's catalog | `db.t4g.small` | yes | `platform` |
+| `<name>-dev` | dev's services | `db.t4g.micro` | no | `nonprod` |
+| `<name>-stage` | stage's services | `db.t4g.micro` | no | `nonprod` |
+| `<name>-prod` | prod's services | `db.t4g.small` | yes | `prod` |
+
+The environment instances (`data.tf`, `data.auto.tfvars`) hold one database and user per service; an in-cluster job creates them (RDS is
+private), so the instances are created empty and their master user is `postgres`. An environment has a database and a cache only
+while it has an entry in `data_environments`. The other settings are the same for all four:
 
 | Setting | Value | Why |
 |---|---|---|
 | Engine | PostgreSQL 17 (`17.11`), minor upgrades automatic | the newest 17.x RDS offers; later minors are applied in the maintenance window |
-| Instance, storage | `db.t4g.small`, gp3 20 GiB growing to 50, encrypted with a customer-managed KMS key | small and cheap; the same key encrypts the backups and the master password secret |
-| Availability | Multi-AZ: a synchronous standby in the second zone, automatic failover | survives the loss of a zone |
-| Network | DB subnet group on the private subnets, not public; 5432 only from the **nodes' security group** | pods use the Cilium overlay and leave through the node, so the node security group is the source |
+| Storage | gp3 20 GiB growing to 50, encrypted with a customer-managed KMS key per instance | the same key encrypts the backups and the master password secret |
+| Availability | Multi-AZ (Backstage, prod): a synchronous standby in a second zone, automatic failover | survives the loss of a zone |
+| Network | DB subnet group on the private subnets, not public; 5432 only from **one node pool's security group** | pods use the Cilium overlay and leave through the node, so the node's security groups are the source |
 | TLS | required (`rds.force_ssl = 1` in the parameter group) | clients use `sslmode=require` or stricter |
 | Backups, logs | 7 days of automated backups with point-in-time recovery; the `postgresql` log exported to CloudWatch (7 days) | |
-| Authentication | master user `backstage`, password generated and kept by RDS in Secrets Manager; IAM database authentication on | the password never reaches the state |
+| Authentication | master user `backstage` or `postgres`, password generated and kept by RDS in Secrets Manager; IAM database authentication on | the password never reaches the state |
 | Off | Performance Insights, enhanced monitoring | cost; accepted risks are written next to the resources (inline `#checkov:skip`) |
 
 The environment is ephemeral and destroyed on purpose, so `database_deletion_protection = false` and `database_skip_final_snapshot = true`
 in `platform.auto.tfvars`. **A production environment sets `database_deletion_protection = true` and `database_skip_final_snapshot = false`**
-(the final snapshot is then named `<name>-backstage-final`; delete or rename it before recreating the database with the same name). How the
+(the final snapshot is then named `<instance>-final`; delete or rename it before recreating the database with the same name). How the
 cluster gets the connection details and the password: [Secrets and the database](secrets.md).
+
+## Caches
+
+One **ElastiCache Serverless** cache, engine Valkey, for each environment of `data_environments` (today dev; `modules/valkey`,
+`<name>-<environment>`); Backstage has none. Carts are the only data.
+
+| Setting | Value |
+|---|---|
+| Network | private subnets of the three zones; 6379 (and the reader port 6380) only from the environment's node pool |
+| TLS | always on (serverless); clients speak cluster mode |
+| Access | a Valkey user group with one user, `<name>-<environment>`, rules `valkey_access_string`; a Valkey group needs no `default` user |
+| Password | generated by Terraform as an ephemeral value, written only to the user and to the Secrets Manager secret `platform-demo/<environment>/valkey`; never in the state |
+| Encryption at rest | a customer-managed KMS key per cache, also used for that secret |
+
+A new password: raise `valkey_password_version` in `data.auto.tfvars` and apply. Do the same if an apply failed between writing the user and
+writing the secret (the two would not match). Not tested before the first deploy: the access rules on ElastiCache and cart-service against a
+serverless cache.

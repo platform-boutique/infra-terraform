@@ -119,9 +119,17 @@ variable "karpenter_service_account" {
   type        = string
 }
 
-variable "gateway_port" {
-  description = "Port the ALB forwards to on every node, where the ingress gateway listens. The gateway must use the same port."
-  type        = number
+variable "load_balancer_controller_service_account" {
+  description = "namespace/name of the AWS Load Balancer Controller's service account (the release in the Helm repository uses it)."
+  type        = string
+}
+
+variable "gateways" {
+  description = "The Istio gateways behind the ALB, by name. node_port: the fixed NodePort of the gateway's Service. hosts: the host names (below domain_name) routed to it; the one gateway with none gets everything else. Keep names, ports and hosts equal to platform-gateway in the Helm repository."
+  type = map(object({
+    node_port = number
+    hosts     = list(string)
+  }))
 }
 
 variable "secrets_parameter_prefix" {
@@ -240,6 +248,11 @@ variable "email_service_account" {
 variable "observability_service_accounts" {
   description = "Per observability stack (stage, prod): the service accounts (namespace/name) of its backends, which share the stack's S3 role."
   type        = map(list(string))
+}
+
+variable "observability_bucket_suffix" {
+  description = "Fixed end of the observability bucket names, the same as in stacks/foundation."
+  type        = string
 }
 
 variable "observability_backends" {

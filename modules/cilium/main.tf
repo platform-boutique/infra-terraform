@@ -75,7 +75,8 @@ resource "helm_release" "cilium" {
 
     # The operator runs on the platform nodes (the other pools are tainted). Setting tolerations replaces the chart's list, so the
     # entries that let it start on a node before its network is ready are repeated (it hands out the pod CIDRs); the chart adds the
-    # toleration for Cilium's own agent-not-ready taint by itself.
+    # toleration for Cilium's own agent-not-ready taint by itself. It also runs long before Istio does (cni.istio.io/not-ready,
+    # modules/eks-nodes). The agent and Envoy DaemonSets tolerate every taint by default.
     operator = {
       replicas     = var.operator_replicas
       nodeSelector = { "kubernetes.io/os" = "linux", (var.pool_label_key) = var.operator_pool }
@@ -83,6 +84,7 @@ resource "helm_release" "cilium" {
         { key = var.pool_label_key, operator = "Equal", value = var.operator_pool, effect = "NoSchedule" },
         { key = "node.kubernetes.io/not-ready", operator = "Exists" },
         { key = "node.cloudprovider.kubernetes.io/uninitialized", operator = "Exists" },
+        { key = "cni.istio.io/not-ready", operator = "Exists" },
       ]
     }
   }))]

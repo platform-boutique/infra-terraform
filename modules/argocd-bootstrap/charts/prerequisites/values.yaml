@@ -7,3 +7,6 @@ externalSecrets:
   # IAM role of the service account (eks.amazonaws.com/role-arn). Known only to Terraform: it contains the account id, which is why the
   # account is created here and not by the External Secrets chart in Git.
   roleArn: ""
+# Further namespaces (Pod Security restricted) and service accounts, each account {namespace, name, roleArn}.
+restrictedNamespaces: []
+serviceAccounts: []
