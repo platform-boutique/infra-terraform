@@ -110,16 +110,15 @@ module "eks_nodes" {
   depends_on = [module.cilium]
 }
 
-# 3b. The AWS side of Karpenter: controller role, node role and access entry, interruption queue, discovery tag on the node security
-#     group. The controller and its NodePools come from Git. Independent of the nodes, so it is created beside them.
+# 3b. The AWS side of Karpenter: controller role, node role and access entry, interruption queue. The controller and its NodePools come
+#     from Git. Independent of the nodes, so it is created beside them.
 module "karpenter" {
   source = "../../modules/karpenter"
 
-  cluster_name           = module.eks_cluster.name
-  oidc_provider_arn      = module.eks_cluster.oidc_provider_arn
-  oidc_provider          = module.eks_cluster.oidc_provider
-  service_account        = var.karpenter_service_account
-  node_security_group_id = module.eks_cluster.node_security_group_id
+  cluster_name      = module.eks_cluster.name
+  oidc_provider_arn = module.eks_cluster.oidc_provider_arn
+  oidc_provider     = module.eks_cluster.oidc_provider
+  service_account   = var.karpenter_service_account
 }
 
 # The domain's hosted zone (created by AWS when the domain was registered) and its certificate (stacks/foundation): looked up, never

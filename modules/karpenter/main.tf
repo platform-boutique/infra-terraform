@@ -6,8 +6,10 @@
 #     Identity agent is needed),
 #   - an IAM role for the nodes it launches, and its EKS access entry (without the entry those nodes cannot join),
 #   - an SQS queue and EventBridge rules for Spot interruption, rebalance, health and instance state events, so Karpenter drains a node
-#     before AWS takes it,
-#   - the discovery tag karpenter.sh/discovery=<cluster> on the node security group (the private subnets are tagged by modules/network).
+#     before AWS takes it.
+#
+# The discovery tag karpenter.sh/discovery=<cluster> that its nodes are placed by is set where the tagged things are made: on the private
+# subnets by modules/network, on the node security group by modules/eks-cluster.
 #
 # Instances Karpenter launches are not Terraform resources: scripts/destroy-prepare.sh removes them before the destroy.
 
@@ -65,11 +67,4 @@ module "karpenter" {
   }
 
   tags = var.tags
-}
-
-# EC2NodeClass finds the security group by this tag (the pool groups are found by platform.demo/pool, see modules/eks-nodes).
-resource "aws_ec2_tag" "node_security_group_discovery" {
-  resource_id = var.node_security_group_id
-  key         = "karpenter.sh/discovery"
-  value       = var.cluster_name
 }
