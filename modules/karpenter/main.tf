@@ -26,7 +26,7 @@ data "aws_iam_policy_document" "controller_irsa" {
     condition {
       test     = "StringEquals"
       variable = "${var.oidc_provider}:sub"
-      values   = ["system:serviceaccount:${var.service_account}"]
+      values   = ["system:serviceaccount:${replace(var.service_account, "/", ":")}"]
     }
 
     condition {

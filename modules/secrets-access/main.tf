@@ -32,7 +32,7 @@ data "aws_iam_policy_document" "assume" {
     condition {
       test     = "StringEquals"
       variable = "${var.oidc_provider}:sub"
-      values   = ["system:serviceaccount:${each.value.service_account}"]
+      values   = ["system:serviceaccount:${replace(each.value.service_account, "/", ":")}"]
     }
 
     condition {
