@@ -73,9 +73,12 @@ module "node_group" {
   create_security_group  = false
   vpc_security_group_ids = [var.node_security_group_id, aws_security_group.pool[each.key].id]
 
-  ami_type       = "AL2023_x86_64_STANDARD"
-  capacity_type  = var.capacity_type
-  instance_types = each.value.instance_types
+  ami_type = "AL2023_x86_64_STANDARD"
+  # The module would otherwise read the newest AMI version from a public AWS parameter while planning, which the read-only plan role
+  # may not read. Without it a new node group gets the newest AMI anyway, and the platform is rebuilt every session.
+  use_latest_ami_release_version = false
+  capacity_type                  = var.capacity_type
+  instance_types                 = each.value.instance_types
 
   min_size     = each.value.size
   max_size     = each.value.size + 2
