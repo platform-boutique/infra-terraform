@@ -122,6 +122,26 @@ resource "helm_release" "argocd" {
         { key = "platform.demo/pool", operator = "Equal", value = "platform", effect = "NoSchedule" },
         { key = "cni.istio.io/not-ready", operator = "Exists", effect = "NoSchedule" },
       ]
+
+      # The chart's NetworkPolicy for the server admits every pod (`ingress: [{}]`), and allow rules add up, so it cancels the Cilium
+      # policy that Git installs. The chart creates a component's policy when this OR the component's own switch is on: off here, on
+      # below for every other component, off for the server (its default).
+      networkPolicy = {
+        create = false
+      }
+    }
+
+    controller = {
+      networkPolicy = { create = true }
+    }
+    repoServer = {
+      networkPolicy = { create = true }
+    }
+    applicationSet = {
+      networkPolicy = { create = true }
+    }
+    redis = {
+      networkPolicy = { create = true }
     }
 
     configs = {
