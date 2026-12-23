@@ -131,6 +131,7 @@ hosted zone, so the identity verifies itself. It outlives the platform. SES star
 1 a second); recipient addresses are verified by hand in the console, and production access is a request to AWS.
 
 email-service sends from prod only. `stacks/platform` creates the role `<cluster>-email-service` (`modules/irsa-role`): it allows `ses:SendEmail` and
-`ses:SendRawEmail` on the domain identity's ARN and nothing else, and only the service account `email_service_account` (`prod-email-service/email-service`)
-may assume it. The Argo CD bootstrap (`modules/argocd-bootstrap`) creates that account with the role's ARN in the annotation
+`ses:SendRawEmail` with a From address of `platform-demo.click` and no other, and only the service account `email_service_account`
+(`prod-email-service/email-service`) may assume it. The resource is every identity of the account: in the sandbox SES can ask for the right on the
+recipient's identity too (not verified). The Argo CD bootstrap (`modules/argocd-bootstrap`) creates that account with the role's ARN in the annotation
 `eks.amazonaws.com/role-arn`, so Git never holds it; the chart in prod runs with `serviceAccount.create=false` and `serviceAccount.name=email-service`.

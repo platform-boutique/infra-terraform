@@ -25,7 +25,7 @@ metadata:
   namespace: {{ .Values.externalSecrets.namespace }}
   annotations:
     eks.amazonaws.com/role-arn: {{ required "externalSecrets.roleArn is required" .Values.externalSecrets.roleArn | quote }}
-# Namespaces of the other workloads that need a pre-created account (Karpenter, the observability stacks, prod email-service). Their
+# Namespaces of the other workloads that need a pre-created account (Karpenter, the observability stacks, Grafana, prod email-service). Their
 # Pod Security labels are those of cluster-bootstrap in the Helm repository.
 {{- range .Values.restrictedNamespaces }}
 ---

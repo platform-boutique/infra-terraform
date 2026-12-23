@@ -66,7 +66,10 @@ module "eks_cluster" {
   service_cidr          = var.service_cidr
   admin_principal_arns  = local.admin_principal_arns
   viewer_principal_arns = local.viewer_principal_arns
-  log_retention_days    = var.log_retention_days
+  group_principals = {
+    for role, r in aws_iam_role.cluster_access : role => { principal_arn = r.arn, group = "${var.access_group_prefix}:${role}" }
+  }
+  log_retention_days = var.log_retention_days
 }
 
 # 2. The CNI. Nodes cannot become Ready without it, so it comes before them. depends_on waits for the whole cluster module, which
@@ -316,6 +319,8 @@ module "argocd_bootstrap" {
   karpenter_role_arn                       = module.karpenter.controller_role_arn
   email_service_account                    = var.email_service_account
   email_service_role_arn                   = module.email_service_role.role_arn
+  grafana_service_account                  = var.grafana_service_account
+  grafana_role_arn                         = module.grafana_cloudwatch_role.role_arn
   observability_service_accounts           = var.observability_service_accounts
   observability_role_arns                  = { for stack, role in module.observability_role : stack => role.role_arn }
 
@@ -326,6 +331,7 @@ module "argocd_bootstrap" {
     module.cilium, module.eks_nodes, module.storage_class,
     module.secrets_access, module.database, module.environment_database, module.environment_cache,
     module.alb, module.karpenter, module.load_balancer_controller_role, module.observability_role, module.email_service_role,
+    module.grafana_cloudwatch_role,
   ]
 }
 
@@ -334,13 +340,20 @@ module "argocd_bootstrap" {
 # ==================================================================================================================================
 # email-service: sending through SES
 # ==================================================================================================================================
-# Real sending is prod only (dev and stage store mails and send nothing), so only prod's service account gets a role. It may send from
-# the domain identity of stacks/foundation and from nothing else. The ARN is built from the domain: the identity outlives this stack.
+# Real sending is prod only (dev and stage store mails and send nothing), so only prod's service account gets a role. It may send
+# with a sender address of the platform domain and with no other. The resource is every identity of the account and not only the domain's:
+# in the SES sandbox the recipient is a verified identity too, and SES may ask for the right on it as well (not verified).
 data "aws_iam_policy_document" "email_ses" {
   statement {
-    sid       = "SendFromTheDomainIdentity"
+    sid       = "SendFromThePlatformDomain"
     actions   = ["ses:SendEmail", "ses:SendRawEmail"]
-    resources = ["arn:${data.aws_partition.current.partition}:ses:${var.region}:${data.aws_caller_identity.current.account_id}:identity/${var.domain_name}"]
+    resources = ["arn:${data.aws_partition.current.partition}:ses:${var.region}:${data.aws_caller_identity.current.account_id}:identity/*"]
+
+    condition {
+      test     = "StringLike"
+      variable = "ses:FromAddress"
+      values   = ["*@${var.domain_name}"]
+    }
   }
 }
 

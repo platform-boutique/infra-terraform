@@ -29,6 +29,6 @@ variable "observability_backends" {
 }
 
 variable "observability_expiry_days" {
-  description = "Days after which objects in these buckets expire (a safety net behind the backends' own 7 days retention while the cluster is off)."
+  description = "Days after which objects in these buckets expire (a safety net behind the backends' own 3 days retention while the cluster is off)."
   type        = number
 }

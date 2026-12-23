@@ -45,6 +45,15 @@ variable "viewer_principal_arns" {
   default     = {}
 }
 
+variable "group_principals" {
+  description = "IAM principals that get a Kubernetes group and no EKS access policy, by label: the role bindings in the cluster decide what they may do."
+  type = map(object({
+    principal_arn = string
+    group         = string
+  }))
+  default = {}
+}
+
 variable "log_retention_days" {
   description = "Retention of the control plane logs in CloudWatch."
   type        = number

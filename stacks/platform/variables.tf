@@ -85,6 +85,11 @@ variable "viewer_role_names" {
   type        = list(string)
 }
 
+variable "access_group_prefix" {
+  description = "Prefix of the Kubernetes groups of the access roles (access.tf): <prefix>:<role>, as chart cluster-bootstrap of the Helm repository binds them (values access.groups)."
+  type        = string
+}
+
 variable "log_retention_days" {
   description = "Retention of the control plane logs in CloudWatch."
   type        = number

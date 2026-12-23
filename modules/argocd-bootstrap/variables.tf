@@ -63,6 +63,16 @@ variable "karpenter_role_arn" {
   type        = string
 }
 
+variable "grafana_service_account" {
+  description = "namespace/name of Grafana's service account, created here with its role. The chart in the Helm repository uses it and creates none."
+  type        = string
+}
+
+variable "grafana_role_arn" {
+  description = "IAM role of Grafana's service account (read-only CloudWatch)."
+  type        = string
+}
+
 variable "email_service_account" {
   description = "namespace/name of prod email-service's service account. Terraform creates it with the IAM role annotation; the chart in Git must use it with serviceAccount.create=false and serviceAccount.name set to the same name."
   type        = string

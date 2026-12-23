@@ -71,6 +71,42 @@ $(terraform output -raw kubeconfig_command) && kubectl get nodes
 
 Your user gets cluster-admin if it is listed in `admin_user_names` in `platform.auto.tfvars`.
 
+## Kubernetes access roles
+
+Besides being cluster-admin as themselves, the users of `admin_user_names` can sign in with less, through three IAM roles
+(`stacks/platform/access.tf`). A role has no AWS permission: its EKS access entry puts it in a Kubernetes group, and the role bindings of
+that group (chart `cluster-bootstrap` of the Helm repository) are all it may do. Whoever may assume a role has it; GitHub teams are not read.
+
+| IAM role (Kubernetes group) | dev | stage | prod | Platform namespaces, cluster objects |
+|---|---|---|---|---|
+| `platform-demo-developer` (`platform-boutique:developer`) | read, logs, delete pods, exec | read, logs | read | nothing |
+| `platform-demo-operator` (`platform-boutique:operator`) | read | read, logs, delete pods | read, logs, delete pods | nothing |
+| `platform-demo-viewer` (`platform-boutique:viewer`) | read | read | read | read |
+
+"Read" leaves out Secrets and pod logs. developer and operator reach the service, Kafka and waypoint namespaces of the environments only,
+so they always name one (`-n dev-frontend`); `get pods -A` is refused.
+
+One kubeconfig context per role. `--user-alias` is needed: without it all of them, and your own context, share the one user entry named
+after the cluster, and everything signs in as whichever was written last.
+
+```bash
+account="$(aws sts get-caller-identity --query Account --output text)"
+for role in developer operator viewer; do
+  aws eks update-kubeconfig --name platform-demo --region us-east-1 --role-arn "arn:aws:iam::$account:role/platform-demo-$role" \
+    --alias "platform-demo-$role" --user-alias "platform-demo-$role"
+done
+aws eks update-kubeconfig --name platform-demo --region us-east-1   # back to yourself: each call makes its context the current one
+```
+
+Check what each one may do (`auth whoami` shows the group it signed in with):
+
+```bash
+kubectl --context platform-demo-developer auth whoami
+kubectl --context platform-demo-developer -n dev-frontend auth can-i create pods --subresource=exec   # yes; in stage-frontend: no
+kubectl --context platform-demo-operator -n prod-frontend auth can-i delete pods                      # yes; in dev-frontend: no
+kubectl --context platform-demo-viewer get pods -A                                                    # works; get secrets -A: refused
+```
+
 ## Changing things
 
 - **Your IP changed:** update the repository variable `ALB_ALLOWED_CIDRS` (and your `local.auto.tfvars`), then plan and apply.
@@ -95,7 +131,8 @@ what uses a controller before the controller, so that each one cleans up after i
 1. The root Application, the layers, the ApplicationSets and the self-managing `argocd` Application are removed **without** what they
    deployed. From here nothing puts anything back.
 2. Argo CD deletes the other Applications with all they deployed, group by group: the shop; Kafka and the database jobs; gateways,
-   sign-in, portal and observability; Karpenter's node pools.
+   sign-in, portal and observability; Karpenter's node pools. Before the third group, what the observability backends still hold in
+   memory is written to S3: Mimir and Loki by their flush call (four lines `flushed` in the log), Tempo by waiting 75 seconds for it.
 3. Karpenter's nodes (see below).
 4. Policies and External Secrets' objects; the operators; Kyverno and its webhooks; the mesh and the rest.
 5. Every remaining PersistentVolumeClaim is deleted, after whatever still uses it, and the script waits for the EBS CSI driver to delete
@@ -127,5 +164,5 @@ the launch templates Karpenter made (they cost nothing; Karpenter removes them w
 
 ## Costs while it runs
 
-Three NAT gateways, the EKS control plane, the ALB and seven `m`-class Spot instances (3 + 2 `xlarge`, 2 `2xlarge`) plus EBS volumes: about $0.35-0.40 per hour with the old two instances, more now (re-check with the AWS calculator, INFRA-PLAN P0-05), plus roughly $0.07 per Multi-AZ database (`db.t4g.small`, two instances and gp3 storage; today Backstage's, later prod's too), less for dev's single-AZ `db.t4g.micro`, and dev's serverless cache (price not verified). stage's and prod's database and cache are off until their entries in `data_environments` are uncommented. Destroy it
+Three NAT gateways, the EKS control plane, the ALB and seven `m`-class Spot instances (3 + 2 `xlarge`, 2 `2xlarge`) plus EBS volumes: about $0.35-0.40 per hour with the old two instances, more now (re-check with the AWS calculator, INFRA-PLAN P0-05), plus roughly $0.07 per Multi-AZ database (`db.t4g.small`, two instances and gp3 storage; Backstage's and prod's), less for dev's and stage's single-AZ `db.t4g.micro`, and the three environments' serverless caches (price not verified). Commenting out an entry of `data_environments` switches that environment's database and cache off. Destroy it
 when it is not in use; a rebuild takes about 20 minutes. Always on: the state bucket and keys (cents), the hosted zone ($0.50 a month).

@@ -2,7 +2,7 @@
 # Loki, Tempo, Pyroscope), so a role, a lifecycle rule or a mistake never reaches more than one backend of one stack.
 #
 # They live in stacks/foundation, not with the platform, so the data survives a destroy of the cluster (INFRA-PLAN OB-8). The backends
-# enforce the retention (7 days); the expiry here is the safety net for the time the cluster is off. Nothing is versioned, so an expired
+# enforce the retention (3 days); the expiry here is the safety net for the time the cluster is off. Nothing is versioned, so an expired
 # object is gone. The IAM role of each stack is in stacks/platform (it trusts the cluster's OIDC provider, which is new every time) and
 # builds the bucket names with the same rule: <name>-obs-<stack>-<backend>-<suffix>.
 
@@ -17,8 +17,8 @@ locals {
 }
 
 resource "aws_s3_bucket" "this" {
-  #checkov:skip=CKV_AWS_145:SSE-S3 on purpose: seven days of telemetry, no customer-managed key to pay for, rotate or grant to every role.
-  #checkov:skip=CKV_AWS_18:Access logging would need a second bucket to log into; these buckets hold seven days of telemetry and are used only by the backends.
+  #checkov:skip=CKV_AWS_145:SSE-S3 on purpose: three days of telemetry, no customer-managed key to pay for, rotate or grant to every role.
+  #checkov:skip=CKV_AWS_18:Access logging would need a second bucket to log into; these buckets hold three days of telemetry and are used only by the backends.
   #checkov:skip=CKV_AWS_21:Versioning is off on purpose: objects expire after a few days and a version would only keep data longer than the retention allows.
   #checkov:skip=CKV_AWS_144:No replication: the data is telemetry that expires in days, and a second region would cost more than it protects.
   #checkov:skip=CKV2_AWS_62:No event notifications are needed: nothing reacts to these objects.
