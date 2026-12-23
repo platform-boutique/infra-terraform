@@ -90,7 +90,7 @@ output "secrets_parameter_prefix" {
 }
 
 output "email_service_role_arn" {
-  description = "IAM role of email-service in prod, for the annotation eks.amazonaws.com/role-arn on its service account."
+  description = "IAM role of email-service in prod. The Argo CD bootstrap puts it on the service account as the annotation eks.amazonaws.com/role-arn."
   value       = module.email_service_role.role_arn
 }
 

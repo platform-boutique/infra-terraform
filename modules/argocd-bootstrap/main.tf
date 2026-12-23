@@ -8,10 +8,10 @@
 #   Terraform (this module)                              Git (platform-demo-helm, gitops/)
 #   -----------------------                              ---------------------------------
 #   namespaces argocd, external-secrets, karpenter,      apps/: projects, ApplicationSets, Kyverno, policies ...
-#     stage-monitoring, prod-monitoring
+#     stage-monitoring, prod-monitoring, prod-email-service
 #   ServiceAccount external-secrets/external-secrets  -> apps/ (External Secrets Operator, serviceAccount.create=false)
 #   ServiceAccounts of the LB Controller, Karpenter,  -> their charts, serviceAccount.create=false
-#     observability backends, the environments' SecretStores (external-secrets-<env>)
+#     observability backends, the environments' SecretStores (external-secrets-<env>), prod email-service
 #   helm release argocd (minimal bootstrap values)       apps/application-argocd.yaml: Argo CD manages itself
 #   helm release argocd-root (AppProject + root app) ->  the root app syncs apps/
 #
@@ -36,6 +36,7 @@ locals {
     {
       (var.load_balancer_controller_service_account) = var.load_balancer_controller_role_arn
       (var.karpenter_service_account)                = var.karpenter_role_arn
+      (var.email_service_account)                    = var.email_service_role_arn
     },
     var.external_secrets_environment_role_arns,
     merge([for stack, accounts in var.observability_service_accounts : { for a in accounts : a => var.observability_role_arns[stack] }]...),
@@ -46,8 +47,8 @@ locals {
 # --- Namespaces and the service accounts with IAM roles ----------------------------------------------------------------------------
 # Created here and not by Argo CD for two reasons:
 #  - a service account carries its IAM role's ARN (eks.amazonaws.com/role-arn), which contains the AWS account id and is only known to
-#    Terraform. Git is public and never holds it: the External Secrets, Load Balancer Controller, Karpenter and observability
-#    charts in Git run with serviceAccount.create=false and simply use these accounts,
+#    Terraform. Git is public and never holds it: the External Secrets, Load Balancer Controller, Karpenter, observability and
+#    email-service charts in Git run with serviceAccount.create=false and simply use these accounts,
 #  - the Pod Security labels are in place before the first pod is created.
 # The Argo CD Applications may still use CreateNamespace/managedNamespaceMetadata on these namespaces: the labels are identical.
 # Released in kube-system (a namespace that Helm does not manage), so that uninstalling the release can delete the namespaces it created.
