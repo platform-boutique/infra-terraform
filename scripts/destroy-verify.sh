@@ -96,6 +96,15 @@ left=0
     echo '- no EC2 instances launched by Karpenter'
   fi
 
+  # Not billed, so they do not count as left: Karpenter removes its launch templates with its EC2NodeClass, and AWS can re-create a log
+  # group for a service that still wrote to it while it was deleted.
+  templates="$(aws ec2 describe-launch-templates --filters 'Name=tag-key,Values=karpenter.sh/nodepool,karpenter.k8s.aws/cluster' --query 'LaunchTemplates[].LaunchTemplateName' --output text 2>/dev/null)"
+  [ -z "$templates" ] || echo "- launch templates made by Karpenter (not billed): $templates"
+  for prefix in /aws/eks/platform-demo/ /aws/rds/instance/platform-demo; do
+    groups="$(aws logs describe-log-groups --log-group-name-prefix "$prefix" --query 'logGroups[].logGroupName' --output text 2>/dev/null)"
+    [ -z "$groups" ] || echo "- log groups (an empty one costs nothing): $groups"
+  done
+
   for kind in elb elbv2; do
     names="$(aws "$kind" describe-load-balancers --query 'LoadBalancerDescriptions[].LoadBalancerName || LoadBalancers[].LoadBalancerName' --output text 2>/dev/null)"
     [ "$names" = "None" ] && names=""
