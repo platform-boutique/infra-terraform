@@ -77,10 +77,12 @@ resource "aws_db_parameter_group" "this" {
   description = "${var.identifier}: TLS required, DDL and slow statements logged"
   family      = local.parameter_group_family
 
-  # Clients that do not use TLS are refused. (Dynamic parameter: no reboot.)
+  # Clients that do not use TLS are refused. 1 is already the default since PostgreSQL 15 and stays written down here. The method is
+  # the one AWS keeps for it: AWS does not change only the method, so the provider's default ("immediate") shows up in every plan.
   parameter {
-    name  = "rds.force_ssl"
-    value = "1"
+    name         = "rds.force_ssl"
+    value        = "1"
+    apply_method = "pending-reboot"
   }
 
   # Schema changes and statements slower than a second go to the PostgreSQL log, which is exported to CloudWatch.
