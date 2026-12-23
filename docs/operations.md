@@ -13,6 +13,9 @@ work; the pipeline uses its OIDC roles. Turn on MFA for that user, or use IAM Id
    repository variables it prints ([Pipeline](pipeline.md)).
 2. Actions -> **Foundation** (the certificate and the SES domain identity; needs the registered domain's hosted zone).
 3. Actions -> **Deploy**, read the plan on the run page, approve. About 20 minutes: network 2, control plane 10, nodes 5, add-ons 3 (the databases and caches build in parallel).
+4. The same run then waits until everything Argo CD deploys is Healthy (`scripts/deploy-verify.sh`, at most 25 minutes). **Green means the
+   platform works.** Red with "not Healthy in Argo CD" means Terraform may well be done: the run page lists the Applications and why, and
+   Argo CD keeps trying. The wait also ends 55 minutes after the job started, because the AWS session lasts an hour.
 
 Order of creation: network, control plane, Gateway API CRDs, Cilium, nodes (they become Ready because Cilium runs
 on them), CoreDNS, EBS CSI, the gp3 StorageClass, Argo CD with the root Application, ALB, DNS; the databases and caches are created beside these (they need only the network and the pool security groups) and a Multi-AZ database takes about 10 minutes. If the node group fails to become active, look
@@ -21,7 +24,7 @@ at Cilium first: `kubectl -n kube-system get pods -l k8s-app=cilium` and `kubect
 
 ### What a freshly built cluster looks like
 
-Terraform is done after about 20 minutes, but the cluster is not: Git still has to deploy everything else.
+Terraform is done after about 20 minutes, but the cluster is not: Git still has to deploy everything else (the Deploy run waits for it).
 
 | Minutes after the apply | What you see |
 |---|---|
@@ -86,34 +89,41 @@ Your user gets cluster-admin if it is listed in `admin_user_names` in `platform.
 ## Destroy
 
 Actions -> **Destroy** (reason, type `destroy platform-demo`), read the list on the run page, approve.
-The workflow empties the cluster first (`scripts/destroy-prepare.sh`), destroys, and lists what is left on the run page. Emptying means,
-in this order: **Karpenter's nodes first** (see below); the root Application and the self-managing `argocd` Application lose their finalizers (so Argo CD does not prune itself),
-the ApplicationSets and then all Applications are deleted and Argo CD prunes what it deployed (Kyverno, External Secrets,
-the shop and their PersistentVolumeClaims); Kyverno's webhooks and stuck External Secrets objects are removed; every
-remaining PersistentVolumeClaim is deleted and the script waits for the EBS CSI driver to delete the volumes behind them (the `gp3`
-class reclaims with `Delete`); Services of type LoadBalancer, if any, are deleted. Every step has a time limit and falls back to removing
-finalizers, so the destroy cannot hang on Argo CD. Then Terraform uninstalls the Argo CD releases and destroys everything else, the RDS
-instances and caches included. If the list reports EC2 instances launched by Karpenter or EBS volumes of the EBS CSI driver, run `scripts/delete-leftover-volumes.sh`. The EKS secrets key stays "scheduled for deletion" for 7 days; that is normal and free.
+The workflow empties the cluster first (`scripts/destroy-prepare.sh`), destroys, and lists what is left on the run page. Emptying removes
+what uses a controller before the controller, so that each one cleans up after itself:
+
+1. The root Application, the layers, the ApplicationSets and the self-managing `argocd` Application are removed **without** what they
+   deployed. From here nothing puts anything back.
+2. Argo CD deletes the other Applications with all they deployed, group by group: the shop; Kafka and the database jobs; gateways,
+   sign-in, portal and observability; Karpenter's node pools.
+3. Karpenter's nodes (see below).
+4. Policies and External Secrets' objects; the operators; Kyverno and its webhooks; the mesh and the rest.
+5. Every remaining PersistentVolumeClaim is deleted, after whatever still uses it, and the script waits for the EBS CSI driver to delete
+   the volumes behind them (the `gp3` class reclaims with `Delete`); Services of type LoadBalancer, if any, are deleted.
+
+Every step has a time limit and falls back to removing finalizers, so the destroy cannot hang on Argo CD. A warning
+"Application ... did not finish deleting" in the log names what had to be forced; a half-built or broken cluster is destroyed too. Then
+Terraform uninstalls the Argo CD releases and destroys everything else, the RDS instances and caches included. If the list reports EC2
+instances launched by Karpenter, terminate them with the command it prints; for EBS volumes of the EBS CSI driver run
+`scripts/delete-leftover-volumes.sh`. The EKS secrets key stays "scheduled for deletion" for 7 days; that is normal and free.
 `stacks/bootstrap` and `stacks/foundation` are never destroyed with the platform.
 
 ### Karpenter's nodes in a destroy
 
 Instances that Karpenter launches are not in the Terraform state, so Terraform would neither stop them nor be able to delete the VPC and
-the node role under them. `scripts/destroy-prepare.sh` therefore starts with them, while Karpenter is still running:
+the node role under them. `scripts/destroy-prepare.sh` removes them after the shop and the observability stacks, while Karpenter is still
+running:
 
-1. Both Argo CD controllers are scaled to zero and automated sync is switched off on every Application, so nothing is put back.
-2. All NodePools are deleted. Karpenter drains and terminates its nodes; then the NodeClaims and EC2NodeClasses go (Karpenter removes the
-   instance profile it created).
-3. The script polls EC2 (instances tagged `karpenter.sh/nodepool` and `kubernetes.io/cluster/<name>=owned`, not yet terminated) until none
-   is left, for up to 10 minutes (`KARPENTER_WAIT_SECONDS`, default 600). After that it removes the NodeClaim finalizers and terminates the
+1. All NodePools are deleted (normally by deleting the Application `karpenter-nodes`). Karpenter drains and terminates its nodes; then the
+   NodeClaims and EC2NodeClasses go (Karpenter removes the instance profile it created).
+2. The script polls EC2 (instances tagged `karpenter.sh/nodepool` and `kubernetes.io/cluster/<name>=owned`, not yet terminated) until none
+   is left, for up to 5 minutes (`KARPENTER_WAIT_SECONDS`, default 300). After that it removes the NodeClaim finalizers and terminates the
    instances directly with `aws ec2 terminate-instances`, and prints a warning: a pod disruption budget or a stuck drain must not keep an
    instance billing.
-4. Instance profiles still holding the node role `<name>-karpenter-node` are removed (IAM cannot delete a role that is in one).
-5. The Application controller is scaled back up, and the rest of the emptying (Argo CD pruning) continues.
+3. Instance profiles still holding the node role `<name>-karpenter-node` are removed (IAM cannot delete a role that is in one).
 
-`scripts/destroy-verify.sh` lists any Karpenter instance still running or stopping after the destroy, with the command to terminate it.
-Check the EC2 console as well after the first destroy (INFRA-PLAN P2-17): Karpenter also creates launch templates, which cost nothing and are
-removed by Karpenter when its EC2NodeClass goes.
+`scripts/destroy-verify.sh` lists any Karpenter instance still running or stopping after the destroy, with the command to terminate it, and
+the launch templates Karpenter made (they cost nothing; Karpenter removes them with its EC2NodeClass).
 
 ## Costs while it runs
 
